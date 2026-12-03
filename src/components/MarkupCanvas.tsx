@@ -1,0 +1,178 @@
+import React from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Svg, { Ellipse, Line, Path, Polygon } from 'react-native-svg';
+
+import type { MarkupDocument, MarkupStroke } from '@/domain/markup';
+
+interface MarkupOverlayProps {
+  doc: MarkupDocument;
+  width: number;
+  height: number;
+  draftStroke?: MarkupStroke | null;
+  selectedPinId?: string | null;
+  onSelectPin?: (pinId: string) => void;
+}
+
+function renderStroke(stroke: MarkupStroke, width: number, height: number) {
+  if (stroke.points.length === 0 || width <= 0 || height <= 0) return null;
+
+  const pts = stroke.points.map((p) => ({ x: p.x * width, y: p.y * height }));
+  const opacity = stroke.kind === 'highlighter' ? 0.42 : 1;
+  const strokeWidth = stroke.kind === 'highlighter' ? stroke.width * 2.8 : stroke.width;
+
+  if (stroke.kind === 'circle' && pts.length >= 2) {
+    const start = pts[0];
+    const end = pts[pts.length - 1];
+    const cx = (start.x + end.x) / 2;
+    const cy = (start.y + end.y) / 2;
+    const rx = Math.max(8, Math.abs(end.x - start.x) / 2);
+    const ry = Math.max(8, Math.abs(end.y - start.y) / 2);
+    return (
+      <Ellipse
+        key={stroke.id}
+        cx={cx}
+        cy={cy}
+        rx={rx}
+        ry={ry}
+        fill="none"
+        stroke={stroke.color}
+        strokeWidth={strokeWidth}
+        opacity={opacity}
+      />
+    );
+  }
+
+  if (stroke.kind === 'arrow' && pts.length >= 2) {
+    const start = pts[0];
+    const end = pts[pts.length - 1];
+    const angle = Math.atan2(end.y - start.y, end.x - start.x);
+    const headLen = 14;
+    const p1x = end.x - headLen * Math.cos(angle - Math.PI / 6);
+    const p1y = end.y - headLen * Math.sin(angle - Math.PI / 6);
+    const p2x = end.x - headLen * Math.cos(angle + Math.PI / 6);
+    const p2y = end.y - headLen * Math.sin(angle + Math.PI / 6);
+    return (
+      <React.Fragment key={stroke.id}>
+        <Line
+          x1={start.x}
+          y1={start.y}
+          x2={end.x}
+          y2={end.y}
+          stroke={stroke.color}
+          strokeWidth={strokeWidth}
+          strokeLinecap="round"
+        />
+        <Polygon
+          points={`${end.x},${end.y} ${p1x},${p1y} ${p2x},${p2y}`}
+          fill={stroke.color}
+        />
+      </React.Fragment>
+    );
+  }
+
+  const d = pts
+    .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
+    .join(' ');
+
+  return (
+    <Path
+      key={stroke.id}
+      d={d}
+      fill="none"
+      stroke={stroke.color}
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      opacity={opacity}
+    />
+  );
+}
+
+export function MarkupOverlay({
+  doc,
+  width,
+  height,
+  draftStroke,
+  selectedPinId,
+  onSelectPin,
+}: MarkupOverlayProps) {
+  if (width <= 0 || height <= 0) return null;
+
+  const strokes = draftStroke ? [...doc.strokes, draftStroke] : doc.strokes;
+
+  return (
+    <View
+      pointerEvents={onSelectPin ? 'box-none' : 'none'}
+      style={[StyleSheet.absoluteFill, { width, height }]}
+    >
+      <Svg pointerEvents="none" width={width} height={height}>
+        {strokes.map((stroke) => renderStroke(stroke, width, height))}
+      </Svg>
+      {doc.pins.map((pin) => {
+        const compact = width < 170;
+        const pinMaxWidth = Math.max(72, Math.min(160, width - 14));
+        const safeLeft = Math.max(
+          6,
+          Math.min(Math.max(6, width - pinMaxWidth - 6), pin.x * width)
+        );
+        const safeTop = Math.max(6, Math.min(Math.max(6, height - 28), pin.y * height));
+        const isSelected = selectedPinId === pin.id;
+        const badgeStyle = [
+          styles.pinBadge,
+          {
+            left: safeLeft,
+            top: safeTop,
+            maxWidth: pinMaxWidth,
+            paddingHorizontal: compact ? 7 : 10,
+            paddingVertical: compact ? 3 : 5,
+            backgroundColor: pin.color,
+            borderWidth: isSelected ? 2 : 0,
+            borderColor: '#FFFFFF',
+          },
+        ];
+
+        if (onSelectPin) {
+          return (
+            <Pressable
+              key={pin.id}
+              onPress={() => onSelectPin(pin.id)}
+              style={badgeStyle}
+            >
+              <Text style={[styles.pinText, compact && { fontSize: 10 }]} numberOfLines={1}>
+                📌 {pin.text}
+              </Text>
+            </Pressable>
+          );
+        }
+
+        return (
+          <View key={pin.id} style={badgeStyle}>
+            <Text style={[styles.pinText, compact && { fontSize: 10 }]} numberOfLines={1}>
+              📌 {pin.text}
+            </Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  pinBadge: {
+    position: 'absolute',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 12,
+    maxWidth: 160,
+    shadowColor: '#000',
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 3,
+  },
+  pinText: {
+    color: '#141413',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+});
