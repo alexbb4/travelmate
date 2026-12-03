@@ -39,6 +39,9 @@ yarn-error.*
 # test coverage
 coverage/
 
+# IDE
+.vscode/
+
 example
 
 # generated native folders
