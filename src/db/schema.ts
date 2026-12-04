@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS people (
   name TEXT NOT NULL,
   phone TEXT,
   email TEXT,
+  upi_id TEXT,
   avatar_color TEXT NOT NULL,
   is_self INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
@@ -47,6 +48,7 @@ CREATE TABLE IF NOT EXISTS expenses (
   currency_code TEXT NOT NULL,
   paid_by_person_id TEXT NOT NULL REFERENCES people(id),
   split_mode TEXT NOT NULL,
+  receipt_uri TEXT,
   created_at TEXT NOT NULL
 );
 

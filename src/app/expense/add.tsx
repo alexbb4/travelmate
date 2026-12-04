@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -19,11 +20,14 @@ import {
   getExpenseById,
   getTripById,
   getTripMembers,
+  listScrapbookEntries,
   listTrips,
   updateExpense,
   type Person,
+  type ScrapbookEntry,
   type Trip,
 } from '@/db/repository';
+import { pickReceiptFromCamera, pickReceiptFromGallery } from '@/services/media';
 import {
   CURRENCIES,
   formatMinorAmount,
@@ -85,6 +89,10 @@ export default function AddExpenseScreen() {
 
   const [exactInputs, setExactInputs] = useState<Record<string, string>>({});
   const [percentInputs, setPercentInputs] = useState<Record<string, string>>({});
+  const [receiptUri, setReceiptUri] = useState<string | null>(null);
+  const [receiptModalOpen, setReceiptModalOpen] = useState(false);
+  const [scrapbookPickOpen, setScrapbookPickOpen] = useState(false);
+  const [scrapbookSnaps, setScrapbookSnaps] = useState<ScrapbookEntry[]>([]);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
 
   useEffect(() => {
@@ -123,6 +131,7 @@ export default function AddExpenseScreen() {
         setCustomTitle(existing.title === existing.category ? '' : existing.title);
         setPaidById(existing.paidByPersonId);
         setSplitMode(existing.splitMode);
+        setReceiptUri(existing.receiptUri ?? null);
         setSplitIds(new Set(existing.splits.map((s) => s.personId)));
 
         const nextExact: Record<string, string> = {};
@@ -329,6 +338,7 @@ export default function AddExpenseScreen() {
         currencyCode,
         paidByPersonId: paidById,
         splitMode,
+        receiptUri,
         splits: selectedMembers.map((m) => ({
           personId: m.id,
           shareMinor: finalShares[m.id],
@@ -347,6 +357,7 @@ export default function AddExpenseScreen() {
       if (addAnother) {
         setAmountStr('0');
         setCustomTitle('');
+        setReceiptUri(null);
         setSplitMode('equal');
       } else {
         router.replace({ pathname: '/trip/[id]/settle', params: { id: activeTripId } });
@@ -477,7 +488,31 @@ export default function AddExpenseScreen() {
                 ✏️ {customTitle ? customTitle : 'Note'}
               </Text>
             </Pressable>
+            <Pressable
+              onPress={() => setReceiptModalOpen(true)}
+              style={[
+                styles.catChip,
+                { backgroundColor: receiptUri ? palette.accentSoft : palette.tile },
+              ]}
+            >
+              <Text style={[styles.catText, { color: receiptUri ? palette.accent : palette.sub }]}>
+                🧾 {receiptUri ? 'Receipt ✓' : 'Receipt'}
+              </Text>
+            </Pressable>
           </ScrollView>
+
+          {receiptUri ? (
+            <Pressable
+              onPress={() => setReceiptModalOpen(true)}
+              style={[styles.receiptBar, { backgroundColor: palette.tile }]}
+            >
+              <Image source={{ uri: receiptUri }} style={styles.receiptThumb} resizeMode="cover" />
+              <Text style={[styles.receiptLabel, { color: palette.ink }]} numberOfLines={1}>
+                Bill receipt photo attached
+              </Text>
+              <Text style={[styles.receiptAction, { color: palette.accent }]}>Edit</Text>
+            </Pressable>
+          ) : null}
         </View>
 
         {/* Payer + Avatar Bubbles Split */}
@@ -800,6 +835,145 @@ export default function AddExpenseScreen() {
         </Pressable>
       </Modal>
 
+      {/* Receipt Source Modal */}
+      <Modal
+        visible={receiptModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setReceiptModalOpen(false)}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={() => setReceiptModalOpen(false)}>
+          <Pressable
+            style={[styles.modalCard, { backgroundColor: palette.card, borderColor: palette.border }]}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <Text style={[styles.modalTitle, { color: palette.ink }]}>
+              Expense Receipt Photo
+            </Text>
+            {receiptUri ? (
+              <Image
+                source={{ uri: receiptUri }}
+                style={styles.receiptPreviewLarge}
+                resizeMode="contain"
+              />
+            ) : null}
+            <Pressable
+              onPress={async () => {
+                setReceiptModalOpen(false);
+                try {
+                  const uri = await pickReceiptFromCamera();
+                  if (uri) setReceiptUri(uri);
+                } catch (err) {
+                  setConfirmDialog({
+                    title: 'Camera Error',
+                    message: err instanceof Error ? err.message : 'Unable to capture receipt.',
+                    hideCancel: true,
+                  });
+                }
+              }}
+              style={[styles.tripSwitchOpt, { backgroundColor: palette.tile }]}
+            >
+              <Text style={[styles.tripSwitchText, { color: palette.ink }]}>
+                📸 Snap Receipt Photo
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={async () => {
+                setReceiptModalOpen(false);
+                try {
+                  const uri = await pickReceiptFromGallery();
+                  if (uri) setReceiptUri(uri);
+                } catch (err) {
+                  setConfirmDialog({
+                    title: 'Gallery Error',
+                    message: err instanceof Error ? err.message : 'Unable to pick receipt image.',
+                    hideCancel: true,
+                  });
+                }
+              }}
+              style={[styles.tripSwitchOpt, { backgroundColor: palette.tile }]}
+            >
+              <Text style={[styles.tripSwitchText, { color: palette.ink }]}>
+                🖼️ Pick from Gallery
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={async () => {
+                setReceiptModalOpen(false);
+                const snaps = await listScrapbookEntries();
+                setScrapbookSnaps(snaps);
+                setScrapbookPickOpen(true);
+              }}
+              style={[styles.tripSwitchOpt, { backgroundColor: palette.accentSoft }]}
+            >
+              <Text style={[styles.tripSwitchText, { color: palette.accent }]}>
+                📷 Pick from Scrapbook Snaps
+              </Text>
+            </Pressable>
+            {receiptUri ? (
+              <Pressable
+                onPress={() => {
+                  setReceiptUri(null);
+                  setReceiptModalOpen(false);
+                }}
+                style={[styles.tripSwitchOpt, { backgroundColor: palette.dangerSoft }]}
+              >
+                <Text style={[styles.tripSwitchText, { color: palette.danger }]}>
+                  🗑️ Remove Receipt
+                </Text>
+              </Pressable>
+            ) : null}
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Pick Receipt from Scrapbook Modal */}
+      <Modal
+        visible={scrapbookPickOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setScrapbookPickOpen(false)}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={() => setScrapbookPickOpen(false)}>
+          <Pressable
+            style={[styles.modalCard, { backgroundColor: palette.card, borderColor: palette.border }]}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <Text style={[styles.modalTitle, { color: palette.ink }]}>
+              Choose Scrapbook Photo
+            </Text>
+            <ScrollView style={{ maxHeight: 300 }}>
+              {scrapbookSnaps.length === 0 ? (
+                <Text style={[styles.modalSub, { color: palette.muted }]}>
+                  No Scrapbook snaps found yet.
+                </Text>
+              ) : (
+                scrapbookSnaps.map((snap) => (
+                  <Pressable
+                    key={snap.id}
+                    onPress={() => {
+                      setReceiptUri(snap.imageUri);
+                      setScrapbookPickOpen(false);
+                    }}
+                    style={[styles.receiptBar, { backgroundColor: palette.tile, marginBottom: 8 }]}
+                  >
+                    <Image
+                      source={{ uri: snap.imageUri }}
+                      style={styles.receiptThumb}
+                      resizeMode="cover"
+                    />
+                    <Text style={[styles.receiptLabel, { color: palette.ink }]} numberOfLines={1}>
+                      {snap.title}
+                    </Text>
+                    <Text style={[styles.receiptAction, { color: palette.accent }]}>Use</Text>
+                  </Pressable>
+                ))
+              )}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
       <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
     </SafeAreaView>
   );
@@ -978,5 +1152,26 @@ const styles = StyleSheet.create({
   tripSwitchText: {
     fontSize: 13,
     fontWeight: '700',
+  },
+  receiptBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 8,
+    borderRadius: 12,
+  },
+  receiptThumb: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: '#1C1917',
+  },
+  receiptLabel: { flex: 1, minWidth: 0, fontSize: 12, fontWeight: '700' },
+  receiptAction: { fontSize: 12, fontWeight: '800' },
+  receiptPreviewLarge: {
+    width: '100%',
+    height: 180,
+    borderRadius: 12,
+    backgroundColor: '#1C1917',
   },
 });

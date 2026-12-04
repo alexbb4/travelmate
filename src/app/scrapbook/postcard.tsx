@@ -2,7 +2,6 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Alert,
   Image,
   Pressable,
   ScrollView,
@@ -13,6 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { captureRef } from 'react-native-view-shot';
 
+import { ConfirmDialog, type ConfirmDialogState } from '@/components/ConfirmDialog';
 import { MarkupOverlay } from '@/components/MarkupCanvas';
 import { getScrapbookEntry, type ScrapbookEntry } from '@/db/repository';
 import { parseMarkupDocument } from '@/domain/markup';
@@ -35,6 +35,7 @@ export default function SharePostcardScreen() {
   const [showCaption, setShowCaption] = useState(true);
   const [imageSize, setImageSize] = useState({ width: 300, height: 240 });
   const [exporting, setExporting] = useState(false);
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
 
   useEffect(() => {
     if (!entryId) return;
@@ -51,7 +52,11 @@ export default function SharePostcardScreen() {
       });
       const available = await Sharing.isAvailableAsync();
       if (!available) {
-        Alert.alert('Sharing unavailable', `Saved image to ${uri}`);
+        setConfirmDialog({
+          title: 'Sharing unavailable',
+          message: `Saved image to ${uri}`,
+          hideCancel: true,
+        });
         return;
       }
       await Sharing.shareAsync(uri, {
@@ -59,10 +64,11 @@ export default function SharePostcardScreen() {
         dialogTitle: 'Share Travelmate Postcard',
       });
     } catch (err) {
-      Alert.alert(
-        'Export Error',
-        err instanceof Error ? err.message : 'Unable to export postcard'
-      );
+      setConfirmDialog({
+        title: 'Export Error',
+        message: err instanceof Error ? err.message : 'Unable to export postcard',
+        hideCancel: true,
+      });
     } finally {
       setExporting(false);
     }
@@ -286,6 +292,8 @@ export default function SharePostcardScreen() {
           </Pressable>
         </View>
       </ScrollView>
+
+      <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
     </SafeAreaView>
   );
 }

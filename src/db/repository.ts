@@ -1,4 +1,5 @@
 import { getDb } from './client';
+import type { BackupPayload } from '../domain/backup';
 import type { ScrapbookViewMode } from '../domain/scrapbookTimeline';
 import type { ExpenseRecord, ExpenseSplitRecord, SettlementRecord } from '../domain/settlement';
 import type { SplitMode } from '../domain/splits';
@@ -23,6 +24,7 @@ export interface Person {
   name: string;
   phone: string | null;
   email: string | null;
+  upiId: string | null;
   avatarColor: string;
   isSelf: boolean;
   createdAt: string;
@@ -114,6 +116,7 @@ export async function listPeople(): Promise<Person[]> {
     name: string;
     phone: string | null;
     email: string | null;
+    upi_id: string | null;
     avatar_color: string;
     is_self: number;
     created_at: string;
@@ -124,6 +127,7 @@ export async function listPeople(): Promise<Person[]> {
     name: r.name,
     phone: r.phone,
     email: r.email,
+    upiId: r.upi_id ?? null,
     avatarColor: r.avatar_color,
     isSelf: r.is_self === 1,
     createdAt: r.created_at,
@@ -134,6 +138,7 @@ export async function createPerson(input: {
   name: string;
   phone?: string | null;
   email?: string | null;
+  upiId?: string | null;
   avatarColor?: string;
 }): Promise<Person> {
   const db = await getDb();
@@ -144,30 +149,57 @@ export async function createPerson(input: {
     name: input.name.trim(),
     phone: input.phone?.trim() || null,
     email: input.email?.trim() || null,
+    upiId: input.upiId?.trim() || null,
     avatarColor: color,
     isSelf: false,
     createdAt: new Date().toISOString(),
   };
 
   await db.runAsync(
-    `INSERT INTO people (id, name, phone, email, avatar_color, is_self, created_at)
-     VALUES (?, ?, ?, ?, ?, 0, ?)`,
-    [person.id, person.name, person.phone, person.email, person.avatarColor, person.createdAt]
+    `INSERT INTO people (id, name, phone, email, upi_id, avatar_color, is_self, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 0, ?)`,
+    [
+      person.id,
+      person.name,
+      person.phone,
+      person.email,
+      person.upiId,
+      person.avatarColor,
+      person.createdAt,
+    ]
   );
   return person;
 }
 
 export async function updatePerson(
   id: string,
-  patch: { name: string; phone?: string | null; email?: string | null }
+  patch: {
+    name: string;
+    phone?: string | null;
+    email?: string | null;
+    upiId?: string | null;
+  }
 ): Promise<void> {
   const db = await getDb();
-  await db.runAsync(`UPDATE people SET name = ?, phone = ?, email = ? WHERE id = ?`, [
-    patch.name.trim(),
-    patch.phone?.trim() || null,
-    patch.email?.trim() || null,
-    id,
-  ]);
+  if (patch.upiId === undefined) {
+    await db.runAsync(`UPDATE people SET name = ?, phone = ?, email = ? WHERE id = ?`, [
+      patch.name.trim(),
+      patch.phone?.trim() || null,
+      patch.email?.trim() || null,
+      id,
+    ]);
+    return;
+  }
+  await db.runAsync(
+    `UPDATE people SET name = ?, phone = ?, email = ?, upi_id = ? WHERE id = ?`,
+    [
+      patch.name.trim(),
+      patch.phone?.trim() || null,
+      patch.email?.trim() || null,
+      patch.upiId?.trim() || null,
+      id,
+    ]
+  );
 }
 
 export async function deletePerson(id: string): Promise<void> {
@@ -232,6 +264,7 @@ export async function getTripMembers(tripId: string): Promise<Person[]> {
     name: string;
     phone: string | null;
     email: string | null;
+    upi_id: string | null;
     avatar_color: string;
     is_self: number;
     created_at: string;
@@ -248,6 +281,7 @@ export async function getTripMembers(tripId: string): Promise<Person[]> {
     name: r.name,
     phone: r.phone,
     email: r.email,
+    upiId: r.upi_id ?? null,
     avatarColor: r.avatar_color,
     isSelf: r.is_self === 1,
     createdAt: r.created_at,
@@ -410,6 +444,7 @@ export async function listTripExpenses(tripId: string): Promise<ExpenseRecord[]>
     currency_code: string;
     paid_by_person_id: string;
     split_mode: SplitMode;
+    receipt_uri: string | null;
     created_at: string;
   }>(`SELECT * FROM expenses WHERE trip_id = ? ORDER BY created_at DESC`, [tripId]);
 
@@ -447,6 +482,7 @@ export async function listTripExpenses(tripId: string): Promise<ExpenseRecord[]>
     currencyCode: e.currency_code,
     paidByPersonId: e.paid_by_person_id,
     splitMode: e.split_mode,
+    receiptUri: e.receipt_uri ?? null,
     createdAt: e.created_at,
     splits: splitsByExpense.get(e.id) ?? [],
   }));
@@ -460,6 +496,7 @@ export async function createExpense(input: {
   currencyCode: string;
   paidByPersonId: string;
   splitMode: SplitMode;
+  receiptUri?: string | null;
   splits: ExpenseSplitRecord[];
 }): Promise<ExpenseRecord> {
   const db = await getDb();
@@ -472,14 +509,15 @@ export async function createExpense(input: {
     currencyCode: input.currencyCode.toUpperCase(),
     paidByPersonId: input.paidByPersonId,
     splitMode: input.splitMode,
+    receiptUri: input.receiptUri ?? null,
     createdAt: new Date().toISOString(),
     splits: input.splits,
   };
 
   await db.withTransactionAsync(async () => {
     await db.runAsync(
-      `INSERT INTO expenses (id, trip_id, title, category, amount_minor, currency_code, paid_by_person_id, split_mode, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO expenses (id, trip_id, title, category, amount_minor, currency_code, paid_by_person_id, split_mode, receipt_uri, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         expense.id,
         expense.tripId,
@@ -489,6 +527,7 @@ export async function createExpense(input: {
         expense.currencyCode,
         expense.paidByPersonId,
         expense.splitMode,
+        expense.receiptUri ?? null,
         expense.createdAt,
       ]
     );
@@ -516,6 +555,7 @@ export async function getExpenseById(expenseId: string): Promise<ExpenseRecord |
     currency_code: string;
     paid_by_person_id: string;
     split_mode: SplitMode;
+    receipt_uri: string | null;
     created_at: string;
   }>(`SELECT * FROM expenses WHERE id = ?`, [expenseId]);
 
@@ -537,6 +577,7 @@ export async function getExpenseById(expenseId: string): Promise<ExpenseRecord |
     currencyCode: e.currency_code,
     paidByPersonId: e.paid_by_person_id,
     splitMode: e.split_mode,
+    receiptUri: e.receipt_uri ?? null,
     createdAt: e.created_at,
     splits: splitRows.map((s) => ({
       personId: s.person_id,
@@ -556,6 +597,7 @@ export async function updateExpense(
     currencyCode: string;
     paidByPersonId: string;
     splitMode: SplitMode;
+    receiptUri?: string | null;
     splits: ExpenseSplitRecord[];
   }
 ): Promise<void> {
@@ -563,7 +605,7 @@ export async function updateExpense(
   await db.withTransactionAsync(async () => {
     await db.runAsync(
       `UPDATE expenses
-       SET trip_id = ?, title = ?, category = ?, amount_minor = ?, currency_code = ?, paid_by_person_id = ?, split_mode = ?
+       SET trip_id = ?, title = ?, category = ?, amount_minor = ?, currency_code = ?, paid_by_person_id = ?, split_mode = ?, receipt_uri = ?
        WHERE id = ?`,
       [
         input.tripId,
@@ -573,6 +615,7 @@ export async function updateExpense(
         input.currencyCode.toUpperCase(),
         input.paidByPersonId,
         input.splitMode,
+        input.receiptUri ?? null,
         expenseId,
       ]
     );
@@ -881,4 +924,246 @@ export async function countTripScrapbookEntries(tripId: string): Promise<number>
     [tripId]
   );
   return row?.cnt ?? 0;
+}
+
+// --- Full Backup Export / Restore ---
+
+export async function exportAllDatabaseRecords(): Promise<
+  Omit<BackupPayload, 'version' | 'appName' | 'exportedAt'>
+> {
+  const db = await getDb();
+  const [
+    appSettings,
+    people,
+    trips,
+    tripMembers,
+    expRows,
+    splitRows,
+    settlementRows,
+    scrapRows,
+    reminderRows,
+  ] = await Promise.all([
+    getAppSettings(),
+    listPeople(),
+    listTrips(),
+    db.getAllAsync<{ trip_id: string; person_id: string }>(
+      'SELECT trip_id, person_id FROM trip_members'
+    ),
+    db.getAllAsync<{
+      id: string;
+      trip_id: string;
+      title: string;
+      category: string;
+      amount_minor: number;
+      currency_code: string;
+      paid_by_person_id: string;
+      split_mode: SplitMode;
+      receipt_uri: string | null;
+      created_at: string;
+    }>('SELECT * FROM expenses ORDER BY created_at DESC'),
+    db.getAllAsync<{
+      expense_id: string;
+      person_id: string;
+      share_minor: number;
+      percentage_bp: number | null;
+    }>('SELECT expense_id, person_id, share_minor, percentage_bp FROM expense_splits'),
+    db.getAllAsync<{
+      id: string;
+      trip_id: string;
+      from_person_id: string;
+      to_person_id: string;
+      amount_minor: number;
+      currency_code: string;
+      note: string | null;
+      settled_at: string;
+    }>('SELECT * FROM settlements ORDER BY settled_at DESC'),
+    listScrapbookEntries(),
+    listReminders(),
+  ]);
+
+  return {
+    appSettings,
+    people,
+    trips,
+    tripMembers: tripMembers.map((r) => ({ tripId: r.trip_id, personId: r.person_id })),
+    expenses: expRows.map((e) => ({
+      id: e.id,
+      tripId: e.trip_id,
+      title: e.title,
+      category: e.category,
+      amountMinor: e.amount_minor,
+      currencyCode: e.currency_code,
+      paidByPersonId: e.paid_by_person_id,
+      splitMode: e.split_mode,
+      receiptUri: e.receipt_uri ?? null,
+      createdAt: e.created_at,
+    })),
+    expenseSplits: splitRows.map((s) => ({
+      expenseId: s.expense_id,
+      personId: s.person_id,
+      shareMinor: s.share_minor,
+      percentageBp: s.percentage_bp,
+    })),
+    settlements: settlementRows.map((s) => ({
+      id: s.id,
+      tripId: s.trip_id,
+      fromPersonId: s.from_person_id,
+      toPersonId: s.to_person_id,
+      amountMinor: s.amount_minor,
+      currencyCode: s.currency_code,
+      note: s.note,
+      settledAt: s.settled_at,
+    })),
+    scrapbookEntries: scrapRows,
+    reminders: reminderRows,
+  };
+}
+
+export async function restoreAllDatabaseRecords(payload: BackupPayload): Promise<void> {
+  const db = await getDb();
+
+  await db.withTransactionAsync(async () => {
+    await db.execAsync(`
+      DELETE FROM reminders;
+      DELETE FROM scrapbook_entries;
+      DELETE FROM settlements;
+      DELETE FROM expense_splits;
+      DELETE FROM expenses;
+      DELETE FROM trip_members;
+      DELETE FROM trips;
+      DELETE FROM people;
+    `);
+
+    await db.runAsync(
+      `UPDATE app_settings
+       SET theme_mode = ?, default_currency = ?, owner_person_id = ?, scrapbook_view_mode = ?, onboarding_completed = ?
+       WHERE id = 1`,
+      [
+        payload.appSettings.themeMode,
+        payload.appSettings.defaultCurrency,
+        payload.appSettings.ownerPersonId,
+        payload.appSettings.scrapbookViewMode,
+        payload.appSettings.onboardingCompleted ? 1 : 0,
+      ]
+    );
+
+    for (const p of payload.people) {
+      await db.runAsync(
+        `INSERT INTO people (id, name, phone, email, upi_id, avatar_color, is_self, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          p.id,
+          p.name,
+          p.phone ?? null,
+          p.email ?? null,
+          p.upiId ?? null,
+          p.avatarColor,
+          p.isSelf ? 1 : 0,
+          p.createdAt,
+        ]
+      );
+    }
+
+    for (const t of payload.trips) {
+      await db.runAsync(
+        `INSERT INTO trips (id, title, emoji, start_date, end_date, default_currency, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          t.id,
+          t.title,
+          t.emoji,
+          t.startDate ?? null,
+          t.endDate ?? null,
+          t.defaultCurrency,
+          t.createdAt,
+        ]
+      );
+    }
+
+    for (const tm of payload.tripMembers) {
+      await db.runAsync(
+        `INSERT OR IGNORE INTO trip_members (trip_id, person_id) VALUES (?, ?)`,
+        [tm.tripId, tm.personId]
+      );
+    }
+
+    for (const e of payload.expenses) {
+      await db.runAsync(
+        `INSERT INTO expenses (id, trip_id, title, category, amount_minor, currency_code, paid_by_person_id, split_mode, receipt_uri, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          e.id,
+          e.tripId,
+          e.title,
+          e.category,
+          e.amountMinor,
+          e.currencyCode,
+          e.paidByPersonId,
+          e.splitMode,
+          e.receiptUri ?? null,
+          e.createdAt,
+        ]
+      );
+    }
+
+    for (const s of payload.expenseSplits) {
+      await db.runAsync(
+        `INSERT INTO expense_splits (expense_id, person_id, share_minor, percentage_bp)
+         VALUES (?, ?, ?, ?)`,
+        [s.expenseId, s.personId, s.shareMinor, s.percentageBp ?? null]
+      );
+    }
+
+    for (const st of payload.settlements) {
+      await db.runAsync(
+        `INSERT INTO settlements (id, trip_id, from_person_id, to_person_id, amount_minor, currency_code, note, settled_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          st.id,
+          st.tripId,
+          st.fromPersonId,
+          st.toPersonId,
+          st.amountMinor,
+          st.currencyCode,
+          st.note ?? null,
+          st.settledAt,
+        ]
+      );
+    }
+
+    for (const sc of payload.scrapbookEntries) {
+      await db.runAsync(
+        `INSERT INTO scrapbook_entries (id, trip_id, image_uri, title, caption, location_label, markups_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          sc.id,
+          sc.tripId ?? null,
+          sc.imageUri,
+          sc.title,
+          sc.caption ?? null,
+          sc.locationLabel ?? null,
+          sc.markupsJson,
+          sc.createdAt,
+        ]
+      );
+    }
+
+    for (const rem of payload.reminders) {
+      await db.runAsync(
+        `INSERT INTO reminders (id, target_type, target_id, notification_id, trigger_at, repeat_rule, title, body, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          rem.id,
+          rem.targetType,
+          rem.targetId,
+          rem.notificationId ?? null,
+          rem.triggerAt,
+          rem.repeatRule,
+          rem.title,
+          rem.body,
+          rem.createdAt,
+        ]
+      );
+    }
+  });
 }

@@ -24,14 +24,21 @@ import {
   type ReminderRecord,
 } from '@/db/repository';
 import { CURRENCIES, getCurrencyInfo } from '@/domain/currency';
+import { exportBackupFile, importBackupFile } from '@/services/backup';
 import { cancelLocalReminder } from '@/services/notifications';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { useResponsive } from '@/theme/responsive';
 import { RADII, type ThemeMode } from '@/theme/tokens';
 
 export default function SettingsScreen() {
-  const { palette, themeMode, setThemeMode, defaultCurrency, setDefaultCurrency } =
-    useAppTheme();
+  const {
+    palette,
+    themeMode,
+    setThemeMode,
+    defaultCurrency,
+    setDefaultCurrency,
+    reloadSettings,
+  } = useAppTheme();
   const { formMaxWidth, horizontalPadding } = useResponsive();
   const router = useRouter();
 
@@ -44,6 +51,8 @@ export default function SettingsScreen() {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
+  const [upiId, setUpiId] = useState('');
+  const [backupBusy, setBackupBusy] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
 
   const loadData = useCallback(async () => {
@@ -63,6 +72,7 @@ export default function SettingsScreen() {
     setName('');
     setPhone('');
     setEmail('');
+    setUpiId('');
     setPersonModalOpen(true);
   };
 
@@ -71,6 +81,7 @@ export default function SettingsScreen() {
     setName(person.name);
     setPhone(person.phone ?? '');
     setEmail(person.email ?? '');
+    setUpiId(person.upiId ?? '');
     setPersonModalOpen(true);
   };
 
@@ -88,9 +99,10 @@ export default function SettingsScreen() {
         name: editingPerson.isSelf ? name.trim() || 'You' : name,
         phone,
         email,
+        upiId,
       });
     } else {
-      await createPerson({ name, phone, email });
+      await createPerson({ name, phone, email, upiId });
     }
     setPersonModalOpen(false);
     await loadData();
@@ -123,6 +135,59 @@ export default function SettingsScreen() {
     await cancelLocalReminder(rem.notificationId);
     await deleteReminderRecord(rem.id);
     await loadData();
+  };
+
+  const handleExportBackup = async () => {
+    if (backupBusy) return;
+    setBackupBusy(true);
+    try {
+      const res = await exportBackupFile();
+      setConfirmDialog({
+        title: 'Backup Ready',
+        message: `Exported ${res.filename} (${res.summary}).`,
+        hideCancel: true,
+      });
+    } catch (err) {
+      setConfirmDialog({
+        title: 'Export Failed',
+        message: err instanceof Error ? err.message : 'Could not export backup.',
+        hideCancel: true,
+      });
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleImportBackup = () => {
+    if (backupBusy) return;
+    setConfirmDialog({
+      title: 'Restore Backup?',
+      message:
+        'Importing a Travelmate backup will replace your current trips, bills, people, and memories with the backup file.',
+      confirmLabel: 'Choose File',
+      onConfirm: async () => {
+        setBackupBusy(true);
+        try {
+          const res = await importBackupFile();
+          if (res.cancelled) return;
+          await reloadSettings();
+          await loadData();
+          setConfirmDialog({
+            title: 'Backup Restored',
+            message: res.summary ?? 'All Travelmate data restored cleanly.',
+            hideCancel: true,
+          });
+        } catch (err) {
+          setConfirmDialog({
+            title: 'Restore Failed',
+            message: err instanceof Error ? err.message : 'Unable to import backup file.',
+            hideCancel: true,
+          });
+        } finally {
+          setBackupBusy(false);
+        }
+      },
+    });
   };
 
   const owner = people.find((p) => p.isSelf);
@@ -167,7 +232,9 @@ export default function SettingsScreen() {
                   Your Profile: {owner.name}
                 </Text>
                 <Text style={[styles.rowSub, { color: palette.sub }]} numberOfLines={1}>
-                  Used in expense splits & WhatsApp slips
+                  {owner.upiId
+                    ? `UPI: ${owner.upiId}`
+                    : 'Used in expense splits & WhatsApp slips'}
                 </Text>
               </View>
             </View>
@@ -270,8 +337,9 @@ export default function SettingsScreen() {
             ) : (
               contacts.map((person) => {
                 const sub =
-                  [person.phone, person.email].filter(Boolean).join(' • ') ||
-                  'Tap to add phone/email';
+                  [person.phone, person.email, person.upiId]
+                    .filter(Boolean)
+                    .join(' • ') || 'Tap to add phone, email or UPI ID';
                 return (
                   <Pressable
                     key={person.id}
@@ -350,6 +418,57 @@ export default function SettingsScreen() {
               ))}
             </View>
           )}
+        </View>
+
+        {/* Device Backup Export & Restore */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: palette.card, borderColor: palette.border },
+          ]}
+        >
+          <Text style={[styles.sectionLabel, { color: palette.muted }]}>
+            DEVICE BACKUP (.JSON)
+          </Text>
+          <View style={styles.peopleList}>
+            <Pressable
+              disabled={backupBusy}
+              onPress={handleExportBackup}
+              style={[styles.personRow, { backgroundColor: palette.tile }]}
+            >
+              <View style={styles.rowTextWrap}>
+                <Text style={[styles.personName, { color: palette.ink }]}>
+                  📦 Export Full Backup
+                </Text>
+                <Text style={[styles.personSub, { color: palette.sub }]} numberOfLines={2}>
+                  Save trips, bills, people & photos to one portable file
+                </Text>
+              </View>
+              <View style={[styles.pill, { backgroundColor: palette.accentSoft }]}>
+                <Text style={[styles.pillText, { color: palette.accent }]}>
+                  {backupBusy ? '...' : 'Export'}
+                </Text>
+              </View>
+            </Pressable>
+
+            <Pressable
+              disabled={backupBusy}
+              onPress={handleImportBackup}
+              style={[styles.personRow, { backgroundColor: palette.tile }]}
+            >
+              <View style={styles.rowTextWrap}>
+                <Text style={[styles.personName, { color: palette.ink }]}>
+                  📥 Restore from Backup File
+                </Text>
+                <Text style={[styles.personSub, { color: palette.sub }]} numberOfLines={2}>
+                  Import a saved Travelmate JSON backup onto this device
+                </Text>
+              </View>
+              <View style={[styles.pill, { backgroundColor: palette.card }]}>
+                <Text style={[styles.pillText, { color: palette.ink }]}>Import</Text>
+              </View>
+            </Pressable>
+          </View>
         </View>
       </ScrollView>
 
@@ -451,6 +570,17 @@ export default function SettingsScreen() {
               onChangeText={setEmail}
               placeholder="Email (optional)"
               keyboardType="email-address"
+              autoCapitalize="none"
+              placeholderTextColor={palette.muted}
+              style={[
+                styles.input,
+                { backgroundColor: palette.tile, color: palette.ink, borderColor: palette.border },
+              ]}
+            />
+            <TextInput
+              value={upiId}
+              onChangeText={setUpiId}
+              placeholder="UPI ID (optional, e.g. name@okicici)"
               autoCapitalize="none"
               placeholderTextColor={palette.muted}
               style={[

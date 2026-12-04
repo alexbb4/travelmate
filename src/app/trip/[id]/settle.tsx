@@ -1,8 +1,12 @@
+import * as Print from 'expo-print';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import * as Sharing from 'expo-sharing';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
-  Alert,
+  Image,
   Linking,
+  Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,6 +15,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ConfirmDialog, type ConfirmDialogState } from '@/components/ConfirmDialog';
 import { TripSnapsModal } from '@/components/TripSnapsModal';
 import {
   createSettlement,
@@ -27,19 +32,21 @@ import {
   type Trip,
 } from '@/db/repository';
 import { formatMinorAmount } from '@/domain/currency';
+import { buildTripRecapHtml } from '@/domain/pdfReport';
 import {
   summarizeTripByCurrency,
   type ExpenseRecord,
   type SettlementRecord,
   type SuggestedTransfer,
 } from '@/domain/settlement';
-import { getMemberBreakdown } from '@/domain/tripReconcile';
 import {
   buildMailtoUrl,
   buildWhatsAppUrl,
   formatEmailSummary,
   formatWhatsAppSummary,
 } from '@/domain/shareFormatter';
+import { getMemberBreakdown } from '@/domain/tripReconcile';
+import { buildUpiPayUrl } from '@/domain/upi';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { useResponsive } from '@/theme/responsive';
 import { RADII } from '@/theme/tokens';
@@ -54,6 +61,9 @@ export default function SettleUpScreen() {
   const [allTrips, setAllTrips] = useState<Trip[]>([]);
   const [allScrapbook, setAllScrapbook] = useState<ScrapbookEntry[]>([]);
   const [snapsModalOpen, setSnapsModalOpen] = useState(false);
+  const [receiptPreview, setReceiptPreview] = useState<{ title: string; uri: string } | null>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const [members, setMembers] = useState<Person[]>([]);
   const [allPeople, setAllPeople] = useState<Person[]>([]);
   const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
@@ -129,41 +139,47 @@ export default function SettleUpScreen() {
     const fromName = peopleById[t.fromPersonId]?.name ?? t.fromPersonId;
     const toName = peopleById[t.toPersonId]?.name ?? t.toPersonId;
     const amt = formatMinorAmount(t.amountMinor, t.currencyCode);
-    Alert.alert(
-      'Mark as Paid?',
-      `Record settlement: ${fromName} → ${toName} (${amt})?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Mark Paid',
-          onPress: async () => {
-            if (!tripId) return;
-            await createSettlement({
-              tripId,
-              fromPersonId: t.fromPersonId,
-              toPersonId: t.toPersonId,
-              amountMinor: t.amountMinor,
-              currencyCode: t.currencyCode,
-            });
-            await loadData();
-          },
-        },
-      ]
-    );
+    setConfirmDialog({
+      title: 'Mark as Paid?',
+      message: `Record settlement: ${fromName} → ${toName} (${amt})?`,
+      confirmLabel: 'Mark Paid',
+      onConfirm: async () => {
+        if (!tripId) return;
+        await createSettlement({
+          tripId,
+          fromPersonId: t.fromPersonId,
+          toPersonId: t.toPersonId,
+          amountMinor: t.amountMinor,
+          currencyCode: t.currencyCode,
+        });
+        await loadData();
+      },
+    });
+  };
+
+  const handleUpiPay = async (t: SuggestedTransfer, upiUrl: string) => {
+    try {
+      await Linking.openURL(upiUrl);
+    } catch {
+      setConfirmDialog({
+        title: 'UPI App Not Found',
+        message: 'No UPI payment app is available on this device/browser.',
+        hideCancel: true,
+      });
+    }
   };
 
   const handleUndoSettlement = (settlementId: string) => {
-    Alert.alert('Remove Settlement?', 'This will restore the owed balance.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Remove',
-        style: 'destructive',
-        onPress: async () => {
-          await deleteSettlement(settlementId);
-          await loadData();
-        },
+    setConfirmDialog({
+      title: 'Remove Settlement?',
+      message: 'This will restore the owed balance.',
+      confirmLabel: 'Remove',
+      destructive: true,
+      onConfirm: async () => {
+        await deleteSettlement(settlementId);
+        await loadData();
       },
-    ]);
+    });
   };
 
   const handleShareWhatsApp = async () => {
@@ -176,7 +192,11 @@ export default function SettleUpScreen() {
       await Linking.openURL(
         `https://wa.me/?text=${encodeURIComponent(whatsAppText)}`
       ).catch(() => {
-        Alert.alert('WhatsApp unavailable', 'Copy the preview text below to share.');
+        setConfirmDialog({
+          title: 'WhatsApp unavailable',
+          message: 'Copy the preview text below to share.',
+          hideCancel: true,
+        });
       });
     }
   };
@@ -192,8 +212,61 @@ export default function SettleUpScreen() {
       body: emailSummary.body,
     });
     await Linking.openURL(url).catch(() => {
-      Alert.alert('Email unavailable', 'No email client found on this device.');
+      setConfirmDialog({
+        title: 'Email unavailable',
+        message: 'No email client found on this device.',
+        hideCancel: true,
+      });
     });
+  };
+
+  const handleExportPdf = async () => {
+    if (!trip || pdfBusy) return;
+    setPdfBusy(true);
+    try {
+      const linkedSnaps = allScrapbook.filter((s) => s.tripId === trip.id);
+      const dateLabel =
+        trip.startDate || trip.endDate
+          ? `${trip.startDate ?? ''} ${trip.endDate ? `– ${trip.endDate}` : ''}`.trim()
+          : 'Ongoing trip';
+      const html = buildTripRecapHtml({
+        tripTitle: trip.title,
+        tripEmoji: trip.emoji,
+        dateLabel,
+        summaries,
+        expenses,
+        settlements,
+        peopleById,
+        linkedSnaps,
+      });
+
+      if (Platform.OS === 'web') {
+        await Print.printAsync({ html });
+        return;
+      }
+
+      const { uri } = await Print.printToFileAsync({ html });
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(uri, {
+          mimeType: 'application/pdf',
+          dialogTitle: `${trip.title} Summary PDF`,
+        });
+      } else {
+        setConfirmDialog({
+          title: 'PDF Saved',
+          message: `Generated summary PDF at ${uri}`,
+          hideCancel: true,
+        });
+      }
+    } catch (err) {
+      setConfirmDialog({
+        title: 'PDF Export Error',
+        message: err instanceof Error ? err.message : 'Unable to generate PDF summary.',
+        hideCancel: true,
+      });
+    } finally {
+      setPdfBusy(false);
+    }
   };
 
   const boundStyle = {
@@ -280,7 +353,15 @@ export default function SettleUpScreen() {
               ) : (
                 summary.transfers.map((t) => {
                   const fromName = peopleById[t.fromPersonId]?.name ?? t.fromPersonId;
-                  const toName = peopleById[t.toPersonId]?.name ?? t.toPersonId;
+                  const toPerson = peopleById[t.toPersonId];
+                  const toName = toPerson?.name ?? t.toPersonId;
+                  const upiUrl = buildUpiPayUrl({
+                    upiId: toPerson?.upiId,
+                    payeeName: toName,
+                    amountMinor: t.amountMinor,
+                    currencyCode: t.currencyCode,
+                    note: `${trip?.title ?? 'Travelmate'} settlement`,
+                  });
                   return (
                     <View
                       key={`${t.fromPersonId}-${t.toPersonId}-${t.currencyCode}`}
@@ -293,15 +374,32 @@ export default function SettleUpScreen() {
                         <Text style={[styles.transferAmount, { color: palette.accent }]}>
                           {formatMinorAmount(t.amountMinor, t.currencyCode)}
                         </Text>
+                        {upiUrl && toPerson?.upiId ? (
+                          <Text style={[styles.historySub, { color: palette.sub }]} numberOfLines={1}>
+                            UPI: {toPerson.upiId}
+                          </Text>
+                        ) : null}
                       </View>
-                      <Pressable
-                        onPress={() => handleMarkPaid(t)}
-                        style={[styles.paidBtn, { backgroundColor: palette.accent }]}
-                      >
-                        <Text style={[styles.paidBtnText, { color: palette.accentInk }]}>
-                          Mark Paid
-                        </Text>
-                      </Pressable>
+                      <View style={styles.transferActions}>
+                        {upiUrl ? (
+                          <Pressable
+                            onPress={() => handleUpiPay(t, upiUrl)}
+                            style={[styles.upiBtn, { backgroundColor: palette.warmSoft, borderColor: palette.warm }]}
+                          >
+                            <Text style={[styles.paidBtnText, { color: palette.warm }]}>
+                              ⚡ UPI Pay
+                            </Text>
+                          </Pressable>
+                        ) : null}
+                        <Pressable
+                          onPress={() => handleMarkPaid(t)}
+                          style={[styles.paidBtn, { backgroundColor: palette.accent }]}
+                        >
+                          <Text style={[styles.paidBtnText, { color: palette.accentInk }]}>
+                            Mark Paid
+                          </Text>
+                        </Pressable>
+                      </View>
                     </View>
                   );
                 })
@@ -327,6 +425,19 @@ export default function SettleUpScreen() {
             </Text>
           </Pressable>
         </View>
+
+        <Pressable
+          disabled={pdfBusy}
+          onPress={handleExportPdf}
+          style={[
+            styles.reminderBtn,
+            { backgroundColor: palette.card, borderColor: palette.border },
+          ]}
+        >
+          <Text style={[styles.reminderText, { color: palette.ink }]}>
+            {pdfBusy ? 'Generating PDF Recap...' : '📄 Export Printable PDF Trip Recap'}
+          </Text>
+        </Pressable>
 
         <Pressable
           onPress={() =>
@@ -552,7 +663,7 @@ export default function SettleUpScreen() {
                 }
                 style={[styles.historyRow, { backgroundColor: palette.tile }]}
               >
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={[styles.historyTitle, { color: palette.ink }]}>
                     {exp.title} • {formatMinorAmount(exp.amountMinor, exp.currencyCode)}
                   </Text>
@@ -561,6 +672,18 @@ export default function SettleUpScreen() {
                     {exp.splits.length} of {members.length} ({exp.splitMode})
                   </Text>
                 </View>
+                {exp.receiptUri ? (
+                  <Pressable
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      setReceiptPreview({ title: exp.title, uri: exp.receiptUri! });
+                    }}
+                    hitSlop={6}
+                    style={[styles.receiptChip, { backgroundColor: palette.accentSoft }]}
+                  >
+                    <Text style={[styles.receiptChipText, { color: palette.accent }]}>🧾</Text>
+                  </Pressable>
+                ) : null}
                 <Text style={[styles.editLink, { color: palette.accent }]}>Edit ▸</Text>
               </Pressable>
             ))}
@@ -576,6 +699,45 @@ export default function SettleUpScreen() {
         onUpdated={loadData}
         onClose={() => setSnapsModalOpen(false)}
       />
+
+      {/* Fullscreen Receipt Viewer Modal */}
+      <Modal
+        visible={Boolean(receiptPreview)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setReceiptPreview(null)}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={() => setReceiptPreview(null)}>
+          <Pressable
+            style={[
+              styles.receiptModalCard,
+              { backgroundColor: palette.card, borderColor: palette.border },
+            ]}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <View style={styles.cardHeader}>
+              <Text style={[styles.cardTitle, { color: palette.ink }]} numberOfLines={1}>
+                🧾 {receiptPreview?.title ?? 'Receipt'}
+              </Text>
+              <Pressable
+                onPress={() => setReceiptPreview(null)}
+                style={[styles.pillBtn, { backgroundColor: palette.tile }]}
+              >
+                <Text style={[styles.pillBtnText, { color: palette.ink }]}>Close</Text>
+              </Pressable>
+            </View>
+            {receiptPreview ? (
+              <Image
+                source={{ uri: receiptPreview.uri }}
+                style={styles.receiptFullImage}
+                resizeMode="contain"
+              />
+            ) : null}
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
     </SafeAreaView>
   );
 }
@@ -610,13 +772,21 @@ const styles = StyleSheet.create({
     padding: 12,
     borderRadius: RADII.tile,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
   },
-  transferInfo: { flex: 1, gap: 2 },
+  transferInfo: { flex: 1, minWidth: 145, gap: 2 },
   transferNames: { fontSize: 13, fontWeight: '800' },
   transferAmount: { fontSize: 15, fontWeight: '900', fontVariant: ['tabular-nums'] },
+  transferActions: { flexDirection: 'row', gap: 6, flexShrink: 0, alignItems: 'center' },
+  upiBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+  },
   paidBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: RADII.pill },
   paidBtnText: { fontSize: 12, fontWeight: '800' },
   shareGrid: { flexDirection: 'row', gap: 10 },
@@ -652,4 +822,27 @@ const styles = StyleSheet.create({
   undoLink: { fontSize: 12, fontWeight: '800' },
   editLink: { fontSize: 12, fontWeight: '800' },
   breakdownNet: { fontSize: 13, fontWeight: '900', fontVariant: ['tabular-nums'] },
+  receiptChip: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: RADII.pill },
+  receiptChipText: { fontSize: 12, fontWeight: '800' },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  receiptModalCard: {
+    width: '100%',
+    maxWidth: 480,
+    alignSelf: 'center',
+    borderRadius: RADII.card,
+    borderWidth: 1,
+    padding: 16,
+    gap: 12,
+  },
+  receiptFullImage: {
+    width: '100%',
+    height: 360,
+    borderRadius: 12,
+    backgroundColor: '#1C1917',
+  },
 });

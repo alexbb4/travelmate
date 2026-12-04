@@ -1,7 +1,7 @@
 import { Tabs, useRouter } from 'expo-router';
 import React, { useState } from 'react';
-import { Alert } from 'react-native';
 
+import { ConfirmDialog, type ConfirmDialogState } from '@/components/ConfirmDialog';
 import { FloatingDock } from '@/components/FloatingDock';
 import { QuickAddSheet } from '@/components/QuickAddSheet';
 import { createScrapbookEntry, listTrips } from '@/db/repository';
@@ -10,6 +10,7 @@ import { pickImageFromCamera, pickImageFromGallery } from '@/services/media';
 export default function TabLayout() {
   const router = useRouter();
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
 
   const handleCapture = async (source: 'camera' | 'gallery') => {
     try {
@@ -24,10 +25,11 @@ export default function TabLayout() {
       });
       router.push({ pathname: '/scrapbook/[id]', params: { id: entry.id } });
     } catch (err) {
-      Alert.alert(
-        'Photo Error',
-        err instanceof Error ? err.message : 'Unable to capture photo'
-      );
+      setConfirmDialog({
+        title: 'Photo Error',
+        message: err instanceof Error ? err.message : 'Unable to capture photo',
+        hideCancel: true,
+      });
     }
   };
 
@@ -61,6 +63,8 @@ export default function TabLayout() {
         onAddExpense={handleQuickExpense}
         onNewTrip={() => router.push('/trip/create')}
       />
+
+      <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
     </>
   );
 }

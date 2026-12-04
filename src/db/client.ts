@@ -47,6 +47,18 @@ async function migrateAndSeed(db: SQLite.SQLiteDatabase): Promise<void> {
     }
     await db.execAsync('PRAGMA user_version = 3;');
   }
+
+  if (currentVersion < 4) {
+    const peopleCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(people);');
+    if (!peopleCols.some((c) => c.name === 'upi_id')) {
+      await db.execAsync(`ALTER TABLE people ADD COLUMN upi_id TEXT;`);
+    }
+    const expCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(expenses);');
+    if (!expCols.some((c) => c.name === 'receipt_uri')) {
+      await db.execAsync(`ALTER TABLE expenses ADD COLUMN receipt_uri TEXT;`);
+    }
+    await db.execAsync('PRAGMA user_version = 4;');
+  }
 }
 
 export async function getDb(): Promise<SQLite.SQLiteDatabase> {

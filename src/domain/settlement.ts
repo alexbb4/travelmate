@@ -15,6 +15,7 @@ export interface ExpenseRecord {
   currencyCode: string;
   paidByPersonId: string;
   splitMode: SplitMode;
+  receiptUri?: string | null;
   createdAt: string;
   splits: ExpenseSplitRecord[];
 }

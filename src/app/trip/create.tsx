@@ -57,6 +57,7 @@ export default function CreateOrEditTripScreen() {
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [newEmail, setNewEmail] = useState('');
+  const [newUpiId, setNewUpiId] = useState('');
 
   const [reconcileOpen, setReconcileOpen] = useState(false);
   const [addStrategy, setAddStrategy] = useState<AddMemberStrategy>('include_equal');
@@ -137,12 +138,14 @@ export default function CreateOrEditTripScreen() {
       name: newName,
       phone: newPhone,
       email: newEmail,
+      upiId: newUpiId,
     });
     setPeople((prev) => [...prev, created]);
     setPickedIds((prev) => new Set(prev).add(created.id));
     setNewName('');
     setNewPhone('');
     setNewEmail('');
+    setNewUpiId('');
     setAddPersonOpen(false);
   };
 
@@ -707,6 +710,17 @@ export default function CreateOrEditTripScreen() {
               onChangeText={setNewEmail}
               placeholder="Email (optional)"
               keyboardType="email-address"
+              autoCapitalize="none"
+              placeholderTextColor={palette.muted}
+              style={[
+                styles.input,
+                { backgroundColor: palette.tile, color: palette.ink, borderColor: palette.border },
+              ]}
+            />
+            <TextInput
+              value={newUpiId}
+              onChangeText={setNewUpiId}
+              placeholder="UPI ID (optional, e.g. name@okicici)"
               autoCapitalize="none"
               placeholderTextColor={palette.muted}
               style={[

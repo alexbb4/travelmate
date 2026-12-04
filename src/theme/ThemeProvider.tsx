@@ -34,6 +34,7 @@ interface ThemeContextValue {
   setDefaultCurrency: (code: string) => Promise<void>;
   setScrapbookViewMode: (mode: ScrapbookViewMode) => Promise<void>;
   completeOnboarding: (input?: CompleteOnboardingInput) => Promise<void>;
+  reloadSettings: () => Promise<void>;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
@@ -48,25 +49,22 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     useState<ScrapbookViewMode>('masonry');
   const [onboardingCompleted, setOnboardingCompleted] = useState(false);
 
-  useEffect(() => {
-    let mounted = true;
-    getAppSettings()
-      .then((settings) => {
-        if (!mounted) return;
-        setThemeModeState(settings.themeMode);
-        setDefaultCurrencyState(settings.defaultCurrency);
-        setOwnerPersonId(settings.ownerPersonId);
-        setScrapbookViewModeState(settings.scrapbookViewMode);
-        setOnboardingCompleted(settings.onboardingCompleted);
-        setReady(true);
-      })
-      .catch(() => {
-        if (mounted) setReady(true);
-      });
-    return () => {
-      mounted = false;
-    };
+  const reloadSettings = useCallback(async () => {
+    try {
+      const settings = await getAppSettings();
+      setThemeModeState(settings.themeMode);
+      setDefaultCurrencyState(settings.defaultCurrency);
+      setOwnerPersonId(settings.ownerPersonId);
+      setScrapbookViewModeState(settings.scrapbookViewMode);
+      setOnboardingCompleted(settings.onboardingCompleted);
+    } finally {
+      setReady(true);
+    }
   }, []);
+
+  useEffect(() => {
+    reloadSettings();
+  }, [reloadSettings]);
 
   const setThemeMode = useCallback(async (mode: ThemeMode) => {
     setThemeModeState(mode);
@@ -128,6 +126,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setDefaultCurrency,
       setScrapbookViewMode,
       completeOnboarding,
+      reloadSettings,
     }),
     [
       ready,
@@ -141,6 +140,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setDefaultCurrency,
       setScrapbookViewMode,
       completeOnboarding,
+      reloadSettings,
     ]
   );
 

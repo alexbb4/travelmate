@@ -1,7 +1,6 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,6 +8,8 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { ConfirmDialog, type ConfirmDialogState } from '@/components/ConfirmDialog';
 
 import {
   createReminderRecord,
@@ -91,6 +92,7 @@ export default function ReminderScreen() {
   const [selectedPreset, setSelectedPreset] = useState<string>('sat');
   const [repeatRule, setRepeatRule] = useState<'once' | 'weekly'>('once');
   const [existing, setExisting] = useState<ReminderRecord[]>([]);
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
 
   useEffect(() => {
     listReminders().then((rows) => {
@@ -140,10 +142,11 @@ export default function ReminderScreen() {
     });
 
     if (!notificationId) {
-      Alert.alert(
-        'Notification Permission Needed',
-        'Enable notifications in Android Settings so reminders can fire.'
-      );
+      setConfirmDialog({
+        title: 'Notification Permission Needed',
+        message: 'Enable notifications in Android Settings so reminders can fire.',
+        hideCancel: true,
+      });
       return;
     }
 
@@ -157,8 +160,13 @@ export default function ReminderScreen() {
       body: notifBody,
     });
 
-    Alert.alert('Reminder Scheduled', `${activePreset.label} (${repeatRule})`);
-    router.back();
+    setConfirmDialog({
+      title: 'Reminder Scheduled',
+      message: `${activePreset.label} (${repeatRule})`,
+      confirmLabel: 'Done',
+      hideCancel: true,
+      onConfirm: () => router.back(),
+    });
   };
 
   const boundStyle = {
@@ -426,6 +434,8 @@ export default function ReminderScreen() {
           </Text>
         </Pressable>
       </View>
+
+      <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
     </SafeAreaView>
   );
 }
