@@ -59,6 +59,24 @@ async function migrateAndSeed(db: SQLite.SQLiteDatabase): Promise<void> {
     }
     await db.execAsync('PRAGMA user_version = 4;');
   }
+
+  if (currentVersion < 5) {
+    const scrCols = await db.getAllAsync<{ name: string }>(
+      'PRAGMA table_info(scrapbook_entries);'
+    );
+    if (!scrCols.some((c) => c.name === 'media_json')) {
+      await db.execAsync(`ALTER TABLE scrapbook_entries ADD COLUMN media_json TEXT;`);
+    }
+    if (!scrCols.some((c) => c.name === 'audio_uri')) {
+      await db.execAsync(`ALTER TABLE scrapbook_entries ADD COLUMN audio_uri TEXT;`);
+    }
+    if (!scrCols.some((c) => c.name === 'audio_duration_sec')) {
+      await db.execAsync(
+        `ALTER TABLE scrapbook_entries ADD COLUMN audio_duration_sec INTEGER;`
+      );
+    }
+    await db.execAsync('PRAGMA user_version = 5;');
+  }
 }
 
 export async function getDb(): Promise<SQLite.SQLiteDatabase> {

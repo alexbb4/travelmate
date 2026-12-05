@@ -5,7 +5,14 @@ import { ConfirmDialog, type ConfirmDialogState } from '@/components/ConfirmDial
 import { FloatingDock } from '@/components/FloatingDock';
 import { QuickAddSheet } from '@/components/QuickAddSheet';
 import { createScrapbookEntry, listTrips } from '@/db/repository';
-import { pickImageFromCamera, pickImageFromGallery } from '@/services/media';
+import {
+  appendPhotosToMediaList,
+  serializeScrapbookMediaList,
+} from '@/domain/scrapbookMedia';
+import {
+  pickImageFromCamera,
+  pickMultipleImagesFromGallery,
+} from '@/services/media';
 
 export default function TabLayout() {
   const router = useRouter();
@@ -14,14 +21,19 @@ export default function TabLayout() {
 
   const handleCapture = async (source: 'camera' | 'gallery') => {
     try {
-      const uri =
+      const uris =
         source === 'camera'
-          ? await pickImageFromCamera()
-          : await pickImageFromGallery();
-      if (!uri) return;
+          ? await pickImageFromCamera().then((u) => (u ? [u] : []))
+          : await pickMultipleImagesFromGallery(10);
+      if (uris.length === 0) return;
+      const packed = serializeScrapbookMediaList(
+        appendPhotosToMediaList([], uris, (i) => (i === 0 ? 'cover' : `ph_${Date.now()}_${i}`))
+      );
       const entry = await createScrapbookEntry({
-        imageUri: uri,
-        title: 'New Snap',
+        imageUri: packed.imageUri,
+        markupsJson: packed.markupsJson,
+        mediaJson: packed.mediaJson,
+        title: uris.length > 1 ? `Photo Set (${uris.length})` : 'New Snap',
       });
       router.push({ pathname: '/scrapbook/[id]', params: { id: entry.id } });
     } catch (err) {

@@ -79,6 +79,9 @@ CREATE TABLE IF NOT EXISTS scrapbook_entries (
   caption TEXT,
   location_label TEXT,
   markups_json TEXT NOT NULL DEFAULT '{"strokes":[],"pins":[]}',
+  media_json TEXT,
+  audio_uri TEXT,
+  audio_duration_sec INTEGER,
   created_at TEXT NOT NULL
 );
 

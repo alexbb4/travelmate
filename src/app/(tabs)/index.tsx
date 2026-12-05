@@ -32,7 +32,14 @@ import {
   type Trip,
 } from '@/db/repository';
 import { filterScrapbookEntries } from '@/domain/scrapbookTimeline';
-import { pickImageFromCamera, pickImageFromGallery } from '@/services/media';
+import {
+  appendPhotosToMediaList,
+  serializeScrapbookMediaList,
+} from '@/domain/scrapbookMedia';
+import {
+  pickImageFromCamera,
+  pickMultipleImagesFromGallery,
+} from '@/services/media';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { useResponsive } from '@/theme/responsive';
 import { RADII } from '@/theme/tokens';
@@ -116,15 +123,37 @@ export default function ScrapbookScreen() {
 
   const handleCapture = async (source: 'camera' | 'gallery') => {
     try {
-      const uri =
-        source === 'camera'
-          ? await pickImageFromCamera()
-          : await pickImageFromGallery();
-      if (!uri) return;
+      const targetTripId =
+        filterId !== 'all' && filterId !== 'everyday' ? filterId : null;
+
+      if (source === 'camera') {
+        const uri = await pickImageFromCamera();
+        if (!uri) return;
+        const packed = serializeScrapbookMediaList(
+          appendPhotosToMediaList([], [uri], () => 'cover')
+        );
+        const entry = await createScrapbookEntry({
+          tripId: targetTripId,
+          imageUri: packed.imageUri,
+          markupsJson: packed.markupsJson,
+          mediaJson: packed.mediaJson,
+          title: 'New Snap',
+        });
+        router.push({ pathname: '/scrapbook/[id]', params: { id: entry.id } });
+        return;
+      }
+
+      const uris = await pickMultipleImagesFromGallery(10);
+      if (uris.length === 0) return;
+      const packed = serializeScrapbookMediaList(
+        appendPhotosToMediaList([], uris, (i) => (i === 0 ? 'cover' : `ph_${Date.now()}_${i}`))
+      );
       const entry = await createScrapbookEntry({
-        tripId: filterId !== 'all' && filterId !== 'everyday' ? filterId : null,
-        imageUri: uri,
-        title: 'New Snap',
+        tripId: targetTripId,
+        imageUri: packed.imageUri,
+        markupsJson: packed.markupsJson,
+        mediaJson: packed.mediaJson,
+        title: uris.length > 1 ? `Photo Set (${uris.length})` : 'New Snap',
       });
       router.push({ pathname: '/scrapbook/[id]', params: { id: entry.id } });
     } catch (err) {

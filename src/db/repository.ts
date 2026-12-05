@@ -48,6 +48,9 @@ export interface ScrapbookEntry {
   caption: string | null;
   locationLabel: string | null;
   markupsJson: string;
+  mediaJson: string | null;
+  audioUri: string | null;
+  audioDurationSec: number | null;
   createdAt: string;
 }
 
@@ -727,6 +730,9 @@ export async function listScrapbookEntries(tripId?: string | null): Promise<Scra
     caption: string | null;
     location_label: string | null;
     markups_json: string;
+    media_json: string | null;
+    audio_uri: string | null;
+    audio_duration_sec: number | null;
     created_at: string;
   }>(query, params);
 
@@ -738,6 +744,9 @@ export async function listScrapbookEntries(tripId?: string | null): Promise<Scra
     caption: r.caption,
     locationLabel: r.location_label,
     markupsJson: r.markups_json,
+    mediaJson: r.media_json ?? null,
+    audioUri: r.audio_uri ?? null,
+    audioDurationSec: r.audio_duration_sec ?? null,
     createdAt: r.created_at,
   }));
 }
@@ -752,6 +761,9 @@ export async function getScrapbookEntry(id: string): Promise<ScrapbookEntry | nu
     caption: string | null;
     location_label: string | null;
     markups_json: string;
+    media_json: string | null;
+    audio_uri: string | null;
+    audio_duration_sec: number | null;
     created_at: string;
   }>('SELECT * FROM scrapbook_entries WHERE id = ?', [id]);
 
@@ -764,6 +776,9 @@ export async function getScrapbookEntry(id: string): Promise<ScrapbookEntry | nu
     caption: r.caption,
     locationLabel: r.location_label,
     markupsJson: r.markups_json,
+    mediaJson: r.media_json ?? null,
+    audioUri: r.audio_uri ?? null,
+    audioDurationSec: r.audio_duration_sec ?? null,
     createdAt: r.created_at,
   };
 }
@@ -775,6 +790,9 @@ export async function createScrapbookEntry(input: {
   caption?: string | null;
   locationLabel?: string | null;
   markupsJson?: string;
+  mediaJson?: string | null;
+  audioUri?: string | null;
+  audioDurationSec?: number | null;
 }): Promise<ScrapbookEntry> {
   const db = await getDb();
   const entry: ScrapbookEntry = {
@@ -785,12 +803,15 @@ export async function createScrapbookEntry(input: {
     caption: input.caption?.trim() || null,
     locationLabel: input.locationLabel?.trim() || null,
     markupsJson: input.markupsJson ?? '{"strokes":[],"pins":[]}',
+    mediaJson: input.mediaJson ?? null,
+    audioUri: input.audioUri ?? null,
+    audioDurationSec: input.audioDurationSec ?? null,
     createdAt: new Date().toISOString(),
   };
 
   await db.runAsync(
-    `INSERT INTO scrapbook_entries (id, trip_id, image_uri, title, caption, location_label, markups_json, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO scrapbook_entries (id, trip_id, image_uri, title, caption, location_label, markups_json, media_json, audio_uri, audio_duration_sec, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       entry.id,
       entry.tripId,
@@ -799,6 +820,9 @@ export async function createScrapbookEntry(input: {
       entry.caption,
       entry.locationLabel,
       entry.markupsJson,
+      entry.mediaJson,
+      entry.audioUri,
+      entry.audioDurationSec,
       entry.createdAt,
     ]
   );
@@ -810,10 +834,14 @@ export async function updateScrapbookEntry(
   id: string,
   patch: {
     tripId?: string | null;
+    imageUri?: string;
     title?: string;
     caption?: string | null;
     locationLabel?: string | null;
     markupsJson?: string;
+    mediaJson?: string | null;
+    audioUri?: string | null;
+    audioDurationSec?: number | null;
   }
 ): Promise<void> {
   const db = await getDb();
@@ -822,16 +850,22 @@ export async function updateScrapbookEntry(
 
   await db.runAsync(
     `UPDATE scrapbook_entries
-     SET trip_id = ?, title = ?, caption = ?, location_label = ?, markups_json = ?
+     SET trip_id = ?, image_uri = ?, title = ?, caption = ?, location_label = ?, markups_json = ?, media_json = ?, audio_uri = ?, audio_duration_sec = ?
      WHERE id = ?`,
     [
       patch.tripId !== undefined ? patch.tripId : current.tripId,
+      patch.imageUri ?? current.imageUri,
       patch.title !== undefined ? patch.title.trim() || 'Untitled Snap' : current.title,
       patch.caption !== undefined ? patch.caption?.trim() || null : current.caption,
       patch.locationLabel !== undefined
         ? patch.locationLabel?.trim() || null
         : current.locationLabel,
       patch.markupsJson ?? current.markupsJson,
+      patch.mediaJson !== undefined ? patch.mediaJson : current.mediaJson,
+      patch.audioUri !== undefined ? patch.audioUri : current.audioUri,
+      patch.audioDurationSec !== undefined
+        ? patch.audioDurationSec
+        : current.audioDurationSec,
       id,
     ]
   );
@@ -1133,8 +1167,8 @@ export async function restoreAllDatabaseRecords(payload: BackupPayload): Promise
 
     for (const sc of payload.scrapbookEntries) {
       await db.runAsync(
-        `INSERT INTO scrapbook_entries (id, trip_id, image_uri, title, caption, location_label, markups_json, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO scrapbook_entries (id, trip_id, image_uri, title, caption, location_label, markups_json, media_json, audio_uri, audio_duration_sec, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           sc.id,
           sc.tripId ?? null,
@@ -1143,6 +1177,9 @@ export async function restoreAllDatabaseRecords(payload: BackupPayload): Promise
           sc.caption ?? null,
           sc.locationLabel ?? null,
           sc.markupsJson,
+          sc.mediaJson ?? null,
+          sc.audioUri ?? null,
+          sc.audioDurationSec ?? null,
           sc.createdAt,
         ]
       );

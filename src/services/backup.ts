@@ -8,9 +8,13 @@ import {
   restoreAllDatabaseRecords,
 } from '@/db/repository';
 import { parseBackupPayload, serializeBackupPayload } from '@/domain/backup';
+import {
+  parseScrapbookMediaList,
+  serializeScrapbookMediaList,
+} from '@/domain/scrapbookMedia';
 import { restorePortableImageUri, toPortableImageUri } from './media';
 
-/** Exports all Travelmate data and images as a portable JSON backup file. */
+/** Exports all Travelmate data, multi-photo albums, receipts, and voice clips as a JSON backup. */
 export async function exportBackupFile(): Promise<{
   filename: string;
   summary: string;
@@ -18,10 +22,23 @@ export async function exportBackupFile(): Promise<{
   const data = await exportAllDatabaseRecords();
 
   const portableScrapbook = await Promise.all(
-    data.scrapbookEntries.map(async (entry) => ({
-      ...entry,
-      imageUri: await toPortableImageUri(entry.imageUri),
-    }))
+    data.scrapbookEntries.map(async (entry) => {
+      const photos = parseScrapbookMediaList(entry);
+      const portablePhotos = await Promise.all(
+        photos.map(async (p) => ({
+          ...p,
+          uri: await toPortableImageUri(p.uri),
+        }))
+      );
+      const packed = serializeScrapbookMediaList(portablePhotos);
+      return {
+        ...entry,
+        imageUri: packed.imageUri,
+        markupsJson: packed.markupsJson,
+        mediaJson: packed.mediaJson,
+        audioUri: entry.audioUri ? await toPortableImageUri(entry.audioUri) : null,
+      };
+    })
   );
 
   const portableExpenses = await Promise.all(
@@ -105,10 +122,25 @@ export async function importBackupFile(): Promise<{
   const payload = parseBackupPayload(rawText);
 
   const restoredScrapbook = await Promise.all(
-    payload.scrapbookEntries.map(async (sc) => ({
-      ...sc,
-      imageUri: await restorePortableImageUri(sc.imageUri, 'scrapbook'),
-    }))
+    payload.scrapbookEntries.map(async (sc) => {
+      const photos = parseScrapbookMediaList(sc);
+      const restoredPhotos = await Promise.all(
+        photos.map(async (p) => ({
+          ...p,
+          uri: await restorePortableImageUri(p.uri, 'scrapbook'),
+        }))
+      );
+      const packed = serializeScrapbookMediaList(restoredPhotos);
+      return {
+        ...sc,
+        imageUri: packed.imageUri,
+        markupsJson: packed.markupsJson,
+        mediaJson: packed.mediaJson,
+        audioUri: sc.audioUri
+          ? await restorePortableImageUri(sc.audioUri, 'voice')
+          : null,
+      };
+    })
   );
 
   const restoredExpenses = await Promise.all(

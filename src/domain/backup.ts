@@ -73,6 +73,9 @@ export interface BackupScrapbookEntry {
   caption: string | null;
   locationLabel: string | null;
   markupsJson: string;
+  mediaJson?: string | null;
+  audioUri?: string | null;
+  audioDurationSec?: number | null;
   createdAt: string;
 }
 

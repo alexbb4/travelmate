@@ -51,7 +51,21 @@ describe('backup serialization & validation', () => {
       ],
       expenseSplits: [{ expenseId: 'e1', personId: 'self', shareMinor: 150000, percentageBp: null }],
       settlements: [],
-      scrapbookEntries: [],
+      scrapbookEntries: [
+        {
+          id: 'sc1',
+          tripId: 't1',
+          imageUri: 'data:image/jpeg;base64,ONE',
+          title: 'Falls Hike',
+          caption: 'Slippery rocks',
+          locationLabel: 'Coorg',
+          markupsJson: '{"strokes":[],"pins":[]}',
+          mediaJson: '[{"id":"cover","uri":"data:image/jpeg;base64,ONE","markups":{"strokes":[],"pins":[]}},{"id":"p2","uri":"data:image/jpeg;base64,TWO","markups":{"strokes":[],"pins":[]}}]',
+          audioUri: 'data:audio/mp4;base64,AUD',
+          audioDurationSec: 14,
+          createdAt: '2026-12-01T00:00:00.000Z',
+        },
+      ],
       reminders: [],
     });
 
@@ -59,6 +73,8 @@ describe('backup serialization & validation', () => {
     expect(parsed.people[0].upiId).toBe('sam@okicici');
     expect(parsed.expenses[0].receiptUri).toBe('data:image/jpeg;base64,ABC');
     expect(parsed.trips[0].title).toBe('Coorg Trip');
+    expect(parsed.scrapbookEntries[0].audioDurationSec).toBe(14);
+    expect(parsed.scrapbookEntries[0].mediaJson).toContain('TWO');
   });
 
   test('rejects invalid JSON or unrecognized backup files', () => {

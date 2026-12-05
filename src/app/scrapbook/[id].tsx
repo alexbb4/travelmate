@@ -18,6 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ConfirmDialog, type ConfirmDialogState } from '@/components/ConfirmDialog';
 import { MarkupOverlay } from '@/components/MarkupCanvas';
 import { TripTagModal } from '@/components/TripTagModal';
+import { VoiceNoteRecorderCard } from '@/components/VoiceAudioBar';
 import {
   createId,
   deleteScrapbookEntry,
@@ -30,11 +31,22 @@ import {
 import {
   EMPTY_MARKUP_DOC,
   parseMarkupDocument,
-  serializeMarkupDocument,
   type MarkupDocument,
   type MarkupStroke,
   type MarkupTool,
 } from '@/domain/markup';
+import {
+  appendPhotosToMediaList,
+  parseScrapbookMediaList,
+  removePhotoFromMediaList,
+  serializeScrapbookMediaList,
+  type ScrapbookPhotoItem,
+} from '@/domain/scrapbookMedia';
+import {
+  pickImageFromCamera,
+  pickMultipleImagesFromGallery,
+} from '@/services/media';
+import { startVoiceDictation } from '@/services/voice';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { useResponsive } from '@/theme/responsive';
 import { RADII } from '@/theme/tokens';
@@ -62,6 +74,11 @@ export default function MarkupStudioScreen() {
   const [caption, setCaption] = useState('');
   const [locationLabel, setLocationLabel] = useState('');
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
+  const [mediaItems, setMediaItems] = useState<ScrapbookPhotoItem[]>([]);
+  const [activePhotoIdx, setActivePhotoIdx] = useState(0);
+  const [audioUri, setAudioUri] = useState<string | null>(null);
+  const [audioDurationSec, setAudioDurationSec] = useState<number | null>(null);
+  const [addPhotoModalOpen, setAddPhotoModalOpen] = useState(false);
 
   const [doc, setDoc] = useState<MarkupDocument>(EMPTY_MARKUP_DOC);
   const [undoStack, setUndoStack] = useState<MarkupDocument[]>([]);
@@ -94,11 +111,19 @@ export default function MarkupStudioScreen() {
   docRef.current = doc;
   selectedPinRef.current = selectedPinId;
 
+  const activeIdxRef = useRef(activePhotoIdx);
+  activeIdxRef.current = activePhotoIdx;
+
   const commitDoc = (updater: (prev: MarkupDocument) => MarkupDocument) => {
     setDoc((prev) => {
       const next = updater(prev);
       setUndoStack((u) => [...u, prev]);
       setRedoStack([]);
+      setMediaItems((items) =>
+        items.map((item, idx) =>
+          idx === activeIdxRef.current ? { ...item, markups: next } : item
+        )
+      );
       return next;
     });
   };
@@ -108,14 +133,75 @@ export default function MarkupStudioScreen() {
     Promise.all([getScrapbookEntry(id), listTrips()]).then(([loaded, tripRows]) => {
       setTrips(tripRows);
       if (!loaded) return;
+      const list = parseScrapbookMediaList(loaded);
       setEntry(loaded);
       setTitle(loaded.title);
       setCaption(loaded.caption ?? '');
       setLocationLabel(loaded.locationLabel ?? '');
       setSelectedTripId(loaded.tripId);
-      setDoc(parseMarkupDocument(loaded.markupsJson));
+      setAudioUri(loaded.audioUri ?? null);
+      setAudioDurationSec(loaded.audioDurationSec ?? null);
+      setMediaItems(list);
+      setActivePhotoIdx(0);
+      setDoc(list[0]?.markups ?? parseMarkupDocument(loaded.markupsJson));
     });
   }, [id]);
+
+  const handleSelectPhoto = (nextIdx: number) => {
+    if (nextIdx < 0 || nextIdx >= mediaItems.length || nextIdx === activePhotoIdx) return;
+    const synced = mediaItems.map((item, idx) =>
+      idx === activePhotoIdx ? { ...item, markups: doc } : item
+    );
+    setMediaItems(synced);
+    setActivePhotoIdx(nextIdx);
+    setDoc(synced[nextIdx].markups);
+    setSelectedPinId(null);
+    setUndoStack([]);
+    setRedoStack([]);
+  };
+
+  const handleAddExtraPhotos = async (source: 'camera' | 'gallery') => {
+    setAddPhotoModalOpen(false);
+    try {
+      const newUris =
+        source === 'camera'
+          ? await pickImageFromCamera().then((u) => (u ? [u] : []))
+          : await pickMultipleImagesFromGallery(10);
+      if (newUris.length === 0) return;
+      const synced = mediaItems.map((item, idx) =>
+        idx === activePhotoIdx ? { ...item, markups: doc } : item
+      );
+      const nextList = appendPhotosToMediaList(
+        synced,
+        newUris,
+        (i) => createId(`ph${i}`)
+      );
+      setMediaItems(nextList);
+      const targetIdx = synced.length;
+      setActivePhotoIdx(targetIdx);
+      setDoc(nextList[targetIdx].markups);
+      setSelectedPinId(null);
+      setUndoStack([]);
+      setRedoStack([]);
+    } catch (err) {
+      setConfirmDialog({
+        title: 'Photo Error',
+        message: err instanceof Error ? err.message : 'Unable to attach extra photos.',
+        hideCancel: true,
+      });
+    }
+  };
+
+  const handleRemoveCurrentPhoto = () => {
+    if (mediaItems.length <= 1) return;
+    const target = mediaItems[activePhotoIdx];
+    const nextList = removePhotoFromMediaList(mediaItems, target.id);
+    const nextIdx = Math.min(activePhotoIdx, nextList.length - 1);
+    setMediaItems(nextList);
+    setActivePhotoIdx(nextIdx);
+    setDoc(nextList[nextIdx].markups);
+    setSelectedPinId(null);
+  };
 
   const toNorm = (lx: number, ly: number) => {
     const { width, height } = canvasSizeRef.current;
@@ -259,12 +345,24 @@ export default function MarkupStudioScreen() {
 
   const persistChanges = async () => {
     if (!entry) return;
+    const synced = mediaItems.map((item, idx) =>
+      idx === activePhotoIdx ? { ...item, markups: doc } : item
+    );
+    const packed = serializeScrapbookMediaList(
+      synced.length > 0
+        ? synced
+        : [{ id: 'cover', uri: entry.imageUri, markups: doc }]
+    );
     await updateScrapbookEntry(entry.id, {
       title,
       caption,
       locationLabel,
       tripId: selectedTripId,
-      markupsJson: serializeMarkupDocument(doc),
+      imageUri: packed.imageUri,
+      markupsJson: packed.markupsJson,
+      mediaJson: packed.mediaJson,
+      audioUri,
+      audioDurationSec,
     });
   };
 
@@ -374,9 +472,9 @@ export default function MarkupStudioScreen() {
             }}
             {...panResponder.panHandlers}
           >
-            {entry ? (
+            {mediaItems[activePhotoIdx]?.uri || entry?.imageUri ? (
               <Image
-                source={{ uri: entry.imageUri }}
+                source={{ uri: mediaItems[activePhotoIdx]?.uri ?? entry?.imageUri }}
                 style={styles.canvasImage}
                 resizeMode="contain"
               />
@@ -468,6 +566,68 @@ export default function MarkupStudioScreen() {
             </View>
           </View>
 
+          {/* Multi-Photo Filmstrip */}
+          <View style={styles.filmstripSection}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.filmstripRow}
+            >
+              {mediaItems.map((photo, idx) => {
+                const active = idx === activePhotoIdx;
+                return (
+                  <Pressable
+                    key={photo.id}
+                    onPress={() => handleSelectPhoto(idx)}
+                    style={[
+                      styles.thumbItem,
+                      {
+                        borderColor: active ? palette.accent : palette.border,
+                        borderWidth: active ? 2 : 1,
+                        backgroundColor: palette.card,
+                      },
+                    ]}
+                  >
+                    <Image source={{ uri: photo.uri }} style={styles.thumbImg} resizeMode="cover" />
+                    <Text style={styles.thumbNum}>#{idx + 1}</Text>
+                  </Pressable>
+                );
+              })}
+
+              <Pressable
+                onPress={() => setAddPhotoModalOpen(true)}
+                style={[
+                  styles.addPhotoBtn,
+                  {
+                    backgroundColor: palette.accentSoft,
+                    borderColor: palette.accent,
+                  },
+                ]}
+              >
+                <Text style={[styles.addPhotoText, { color: palette.accent }]}>
+                  + Add{'\n'}Photos
+                </Text>
+              </Pressable>
+
+              {mediaItems.length > 1 ? (
+                <Pressable
+                  onPress={handleRemoveCurrentPhoto}
+                  style={[
+                    styles.addPhotoBtn,
+                    {
+                      backgroundColor: palette.dangerSoft,
+                      borderColor: palette.danger,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.addPhotoText, { color: palette.danger }]}>
+                    ✕ Del{'\n'}#{activePhotoIdx + 1}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </ScrollView>
+          </View>
+
           {/* Details & Shortcuts Panel */}
           <View style={styles.details}>
             <Pressable
@@ -488,26 +648,95 @@ export default function MarkupStudioScreen() {
               </Text>
             </Pressable>
 
-            <TextInput
-              value={title}
-              onChangeText={setTitle}
-              placeholder="Title (e.g. Corner Coffee Bar)"
-              placeholderTextColor={palette.muted}
+            <View
               style={[
-                styles.input,
-                { backgroundColor: palette.card, color: palette.ink, borderColor: palette.border },
+                styles.inputWithMic,
+                { backgroundColor: palette.card, borderColor: palette.border },
               ]}
-            />
-            <TextInput
-              value={caption}
-              onChangeText={setCaption}
-              placeholder="Add notes or comments..."
-              placeholderTextColor={palette.muted}
+            >
+              <TextInput
+                value={title}
+                onChangeText={setTitle}
+                placeholder="Title (e.g. Corner Coffee Bar)"
+                placeholderTextColor={palette.muted}
+                style={[styles.flexInput, { color: palette.ink }]}
+              />
+              <Pressable
+                onPress={() =>
+                  startVoiceDictation({
+                    onTranscript: (txt) => setTitle(txt),
+                    onError: (msg) =>
+                      setConfirmDialog({
+                        title: 'Voice Dictation',
+                        message: msg,
+                        hideCancel: true,
+                      }),
+                  })
+                }
+                style={[styles.micBadge, { backgroundColor: palette.tile }]}
+              >
+                <Text style={styles.micGlyph}>🎙️</Text>
+              </Pressable>
+            </View>
+
+            <View
               style={[
-                styles.input,
-                { backgroundColor: palette.card, color: palette.ink, borderColor: palette.border },
+                styles.commentCard,
+                { backgroundColor: palette.card, borderColor: palette.border },
               ]}
+            >
+              <View style={styles.commentHead}>
+                <Text style={[styles.commentHeadLabel, { color: palette.sub }]}>
+                  Notes / Comments (Type or Speak)
+                </Text>
+                <Pressable
+                  onPress={() =>
+                    startVoiceDictation({
+                      onTranscript: (txt, isFinal) => {
+                        if (!isFinal) return;
+                        setCaption((prev) => (prev.trim() ? `${prev.trim()} ${txt}` : txt));
+                      },
+                      onError: (msg) =>
+                        setConfirmDialog({
+                          title: 'Voice Dictation',
+                          message: msg,
+                          hideCancel: true,
+                        }),
+                    })
+                  }
+                  style={[styles.dictateChip, { backgroundColor: palette.accentSoft }]}
+                >
+                  <Text style={[styles.dictateText, { color: palette.accent }]}>
+                    🎙️ Dictate
+                  </Text>
+                </Pressable>
+              </View>
+              <TextInput
+                value={caption}
+                onChangeText={setCaption}
+                placeholder="Write comments or tap 🎙️ Dictate..."
+                placeholderTextColor={palette.muted}
+                multiline
+                style={[styles.commentInput, { color: palette.ink }]}
+              />
+            </View>
+
+            <VoiceNoteRecorderCard
+              audioUri={audioUri}
+              durationSec={audioDurationSec}
+              onChange={(uri, dur) => {
+                setAudioUri(uri);
+                setAudioDurationSec(dur);
+              }}
+              onError={(msg) =>
+                setConfirmDialog({
+                  title: 'Voice Note',
+                  message: msg,
+                  hideCancel: true,
+                })
+              }
             />
+
             <TextInput
               value={locationLabel}
               onChangeText={setLocationLabel}
@@ -543,7 +772,7 @@ export default function MarkupStudioScreen() {
                   await persistChanges();
                   router.push({
                     pathname: '/scrapbook/postcard',
-                    params: { entryId: id },
+                    params: { entryId: id, photoIdx: String(activePhotoIdx) },
                   });
                 }}
                 style={[
@@ -645,6 +874,41 @@ export default function MarkupStudioScreen() {
       />
 
       <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
+
+      {/* Add Extra Photos Modal */}
+      <Modal
+        visible={addPhotoModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setAddPhotoModalOpen(false)}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={() => setAddPhotoModalOpen(false)}>
+          <Pressable
+            style={[styles.modalCard, { backgroundColor: palette.card, borderColor: palette.border }]}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <Text style={[styles.modalTitle, { color: palette.ink }]}>
+              Add More Photos
+            </Text>
+            <Pressable
+              onPress={() => handleAddExtraPhotos('camera')}
+              style={[styles.tripOpt, { backgroundColor: palette.tile }]}
+            >
+              <Text style={[styles.tripOptText, { color: palette.ink }]}>
+                📸 Snap with Camera
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => handleAddExtraPhotos('gallery')}
+              style={[styles.tripOpt, { backgroundColor: palette.accentSoft }]}
+            >
+              <Text style={[styles.tripOptText, { color: palette.accent }]}>
+                🖼️ Pick Multiple from Gallery
+              </Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -750,4 +1014,70 @@ const styles = StyleSheet.create({
   modalBtnText: { fontSize: 13, fontWeight: '800' },
   tripOpt: { padding: 12, borderRadius: 12, marginBottom: 8 },
   tripOptText: { fontSize: 13, fontWeight: '700' },
+  filmstripSection: { paddingVertical: 2 },
+  filmstripRow: { gap: 8, alignItems: 'center' },
+  thumbItem: {
+    width: 56,
+    height: 56,
+    borderRadius: 12,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  thumbImg: { width: '100%', height: '100%' },
+  thumbNum: {
+    position: 'absolute',
+    bottom: 2,
+    right: 4,
+    fontSize: 10,
+    fontWeight: '900',
+    color: '#FFFFFF',
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    paddingHorizontal: 4,
+    borderRadius: 4,
+  },
+  addPhotoBtn: {
+    width: 58,
+    height: 56,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  addPhotoText: { fontSize: 10, fontWeight: '800', textAlign: 'center' },
+  inputWithMic: {
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  flexInput: { flex: 1, minWidth: 0, fontSize: 13, fontWeight: '600', paddingVertical: 4 },
+  micBadge: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  micGlyph: { fontSize: 14 },
+  commentCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+    gap: 6,
+  },
+  commentHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  commentHeadLabel: { fontSize: 11, fontWeight: '700' },
+  dictateChip: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: RADII.pill },
+  dictateText: { fontSize: 11, fontWeight: '800' },
+  commentInput: { fontSize: 13, fontWeight: '600', minHeight: 42, padding: 0 },
 });

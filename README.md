@@ -4,7 +4,8 @@ Offline-first mobile travel companion for capturing **Scrapbook memories** with 
 
 ## Key Features
 
-- **Scrapbook Timeline & Studio:** Capture or import travel photos, draw markups/arrows/pins, tag entries to trips, switch between **Masonry**, **Timeline Spine**, and **3× Mosaic Grid** views, search across notes/pins, and export shareable **Postcards** (`IG Stories`, `WA Status`, `More Apps`).
+- **Multi-Photo Scrapbook Albums & Studio:** Capture or import **multiple photos per memory** (`mediaJson` with per-photo markups, arrows & pins), add **Hybrid Voice** (`🎙️ Dictate` speech-to-text captions + `🎤 Voice Notes` audio recordings with playback), tag entries to trips, search across notes/pins, and export any photo frame as a shareable **Postcard** (`IG Stories`, `WA Status`, `More Apps`).
+- **3 Tactile Scrapbook Views:** Switch seamlessly between **Polaroid Corkboard** (staggered Polaroid cards with tape & stacked photo badges), **Center Collage Timeline** (vertical spine with 1-photo / 2-photo / 3+ collage cards), and **35mm Film Contact Sheet** (dark film-strip frames with sprockets & frame numbers).
 - **Two-Way Trip ↔ Memory Linking:** Tag memories in 1 tap from card badges or action sheets, or attach/detach Scrapbook photos directly from a Trip using a visual thumbnail grid with `Unlinked` / `In Trip` / `All` filters.
 - **Multi-Currency Expense & Split Ledger:** Fast numpad expense entry with **Equal**, **Exact**, and **Percentage** splits, receipt photo attachments (`🧾` Camera / Gallery / Scrapbook), interactive trip switching, and itemized edit/delete.
 - **Consolidated Settle Up & UPI Pay:** Debt-minimizing `Who Pays Whom` transfers per currency, member `Paid − Share = Net` breakdown, **Android UPI Deep Links (`⚡ UPI Pay`)** for `INR`, WhatsApp & Email consolidated slips, printable **PDF Trip Recaps**, and member-change bill reconciliation when editing trips.
@@ -13,8 +14,8 @@ Offline-first mobile travel companion for capturing **Scrapbook memories** with 
 ## Tech Stack
 
 - **Framework:** React Native `0.88.1` + Expo SDK `58` + Expo Router (`src/app`)
-- **Storage:** `expo-sqlite` (migrated schema `v4`) + `expo-file-system` offline photo storage
-- **UI & Media:** `react-native-svg`, `react-native-view-shot`, `expo-image-picker`, `expo-notifications`, `expo-print`, `expo-sharing`, `expo-document-picker`
+- **Storage:** `expo-sqlite` (migrated schema `v5`) + `expo-file-system` offline photo & voice-note storage
+- **UI & Media:** `react-native-svg`, `react-native-view-shot`, `expo-image-picker`, `expo-audio`, `expo-notifications`, `expo-print`, `expo-sharing`, `expo-document-picker`
 - **Testing:** Jest + `ts-jest` for pure domain math & serialization modules
 
 ## Getting Started

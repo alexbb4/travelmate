@@ -41,6 +41,8 @@ import {
   validateExactSplit,
   type SplitMode,
 } from '@/domain/splits';
+import { parseSpokenExpense } from '@/domain/scrapbookMedia';
+import { startVoiceDictation } from '@/services/voice';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { useResponsive } from '@/theme/responsive';
 import { RADII } from '@/theme/tokens';
@@ -93,6 +95,7 @@ export default function AddExpenseScreen() {
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const [scrapbookPickOpen, setScrapbookPickOpen] = useState(false);
   const [scrapbookSnaps, setScrapbookSnaps] = useState<ScrapbookEntry[]>([]);
+  const [listeningBill, setListeningBill] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
 
   useEffect(() => {
@@ -426,6 +429,42 @@ export default function AddExpenseScreen() {
             {currencyCode} {currencyInfo.symbol} ↻
           </Text>
         </Pressable>
+        <Pressable
+          onPress={() => {
+            setListeningBill(true);
+            startVoiceDictation({
+              onTranscript: (text, isFinal) => {
+                if (!isFinal) return;
+                const parsed = parseSpokenExpense(text);
+                if (parsed.amountStr) setAmountStr(parsed.amountStr);
+                if (parsed.category) setCategory(parsed.category);
+                if (parsed.note) setCustomTitle(parsed.note);
+              },
+              onError: (msg) => {
+                setListeningBill(false);
+                setConfirmDialog({
+                  title: 'Voice Bill Input',
+                  message: msg,
+                  hideCancel: true,
+                });
+              },
+              onEnd: () => setListeningBill(false),
+            });
+          }}
+          style={[
+            styles.currencyPill,
+            { backgroundColor: listeningBill ? palette.dangerSoft : palette.warmSoft },
+          ]}
+        >
+          <Text
+            style={[
+              styles.currencyPillText,
+              { color: listeningBill ? palette.danger : palette.warm },
+            ]}
+          >
+            {listeningBill ? '🎙️ Listening...' : '🎙️ Voice'}
+          </Text>
+        </Pressable>
       </View>
 
       {/* Zero-Scroll on normal screens, graceful scroll on short phones */}
@@ -708,7 +747,27 @@ export default function AddExpenseScreen() {
             style={[styles.modalCard, { backgroundColor: palette.card, borderColor: palette.border }]}
             onPress={(e) => e.stopPropagation()}
           >
-            <Text style={[styles.modalTitle, { color: palette.ink }]}>Expense Note</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <Text style={[styles.modalTitle, { color: palette.ink }]}>Expense Note</Text>
+              <Pressable
+                onPress={() =>
+                  startVoiceDictation({
+                    onTranscript: (text) => setCustomTitle(text),
+                    onError: (msg) =>
+                      setConfirmDialog({
+                        title: 'Voice Dictation',
+                        message: msg,
+                        hideCancel: true,
+                      }),
+                  })
+                }
+                style={[styles.currencyPill, { backgroundColor: palette.accentSoft }]}
+              >
+                <Text style={[styles.currencyPillText, { color: palette.accent }]}>
+                  🎙️ Dictate
+                </Text>
+              </Pressable>
+            </View>
             <TextInput
               value={customTitle}
               onChangeText={setCustomTitle}
@@ -995,18 +1054,25 @@ const styles = StyleSheet.create({
     borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   closeText: { fontSize: 13, fontWeight: '800' },
   tripPill: {
     flex: 1,
-    paddingHorizontal: 12,
+    minWidth: 0,
+    paddingHorizontal: 10,
     paddingVertical: 7,
     borderRadius: RADII.pill,
     borderWidth: 1,
     alignItems: 'center',
   },
   tripPillText: { fontSize: 12, fontWeight: '800' },
-  currencyPill: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: RADII.pill },
+  currencyPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: RADII.pill,
+    flexShrink: 0,
+  },
   currencyPillText: { fontSize: 12, fontWeight: '800' },
   body: {
     flexGrow: 1,

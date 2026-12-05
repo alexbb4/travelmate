@@ -2,7 +2,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import { Platform } from 'react-native';
 
-export type MediaFolder = 'scrapbook' | 'receipts';
+export type MediaFolder = 'scrapbook' | 'receipts' | 'voice';
 
 function persistImageToFolder(
   asset: ImagePicker.ImagePickerAsset,
@@ -68,6 +68,27 @@ async function pickMedia(
   return persistImageToFolder(result.assets[0], folder);
 }
 
+/** Picks 1 or more photos from the gallery at once for multi-photo Scrapbook albums. */
+export async function pickMultipleImagesFromGallery(
+  selectionLimit = 10
+): Promise<string[]> {
+  const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+  if (!perm.granted) {
+    throw new Error('Gallery permission is required to pick photos.');
+  }
+  const result = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: ['images'],
+    allowsMultipleSelection: true,
+    selectionLimit,
+    quality: 0.85,
+    base64: Platform.OS === 'web',
+  });
+  if (result.canceled || !result.assets?.length) return [];
+  return result.assets
+    .filter((a) => Boolean(a.uri))
+    .map((asset) => persistImageToFolder(asset, 'scrapbook'));
+}
+
 export function pickImageFromCamera(): Promise<string | null> {
   return pickMedia('camera', 'scrapbook');
 }
@@ -84,7 +105,46 @@ export function pickReceiptFromGallery(): Promise<string | null> {
   return pickMedia('gallery', 'receipts');
 }
 
-/** Converts local file:// image URIs into portable base64 data URIs when exporting backups. */
+/** Persists recorded audio clips cleanly across Web (base64 data URI) and Native (Paths.document/voice). */
+export async function persistRecordedAudioUri(uri: string): Promise<string> {
+  if (!uri) return uri;
+  if (Platform.OS === 'web') {
+    if (uri.startsWith('data:')) return uri;
+    try {
+      const res = await fetch(uri);
+      const blob = await res.blob();
+      return await new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () =>
+          resolve(typeof reader.result === 'string' ? reader.result : uri);
+        reader.onerror = () => resolve(uri);
+        reader.readAsDataURL(blob);
+      });
+    } catch {
+      return uri;
+    }
+  }
+
+  try {
+    const dir = new Directory(Paths.document, 'voice');
+    if (!dir.exists) {
+      dir.create({ intermediates: true, idempotent: true });
+    }
+    const cleanUri = uri.split('?')[0];
+    const ext = cleanUri.split('.').pop()?.toLowerCase() || 'm4a';
+    const dest = new File(
+      dir,
+      `voice_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`
+    );
+    const src = new File(uri);
+    src.copySync(dest);
+    return dest.uri;
+  } catch {
+    return uri;
+  }
+}
+
+/** Converts local file:// image or audio URIs into portable base64 data URIs when exporting backups. */
 export async function toPortableImageUri(uri: string): Promise<string> {
   if (!uri || uri.startsWith('data:') || Platform.OS === 'web') return uri;
   try {
@@ -92,23 +152,44 @@ export async function toPortableImageUri(uri: string): Promise<string> {
     if (!file.exists) return uri;
     const b64 = await file.base64();
     const ext = uri.split('?')[0].split('.').pop()?.toLowerCase();
-    const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+    const mime =
+      ext === 'png'
+        ? 'image/png'
+        : ext === 'webp'
+        ? 'image/webp'
+        : ext === 'm4a' || ext === 'mp4'
+        ? 'audio/mp4'
+        : ext === 'webm'
+        ? 'audio/webm'
+        : ext === 'wav'
+        ? 'audio/wav'
+        : 'image/jpeg';
     return `data:${mime};base64,${b64}`;
   } catch {
     return uri;
   }
 }
 
-/** Materializes restored data:image/* URIs onto native disk so Scrapbook/receipts persist offline. */
+/** Materializes restored data:image/* or data:audio/* URIs onto native disk offline. */
 export async function restorePortableImageUri(
   uri: string,
   folder: MediaFolder
 ): Promise<string> {
   if (!uri || Platform.OS === 'web' || !uri.startsWith('data:')) return uri;
-  const match = uri.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/);
+  const match = uri.match(/^data:(?:image|audio)\/([a-zA-Z0-9+.-]+);base64,(.+)$/);
   if (!match) return uri;
   try {
-    const ext = match[1].toLowerCase().includes('png') ? 'png' : 'jpg';
+    const sub = match[1].toLowerCase();
+    const ext =
+      folder === 'voice'
+        ? sub.includes('webm')
+          ? 'webm'
+          : sub.includes('wav')
+          ? 'wav'
+          : 'm4a'
+        : sub.includes('png')
+        ? 'png'
+        : 'jpg';
     const base64Data = match[2];
     const dir = new Directory(Paths.document, folder);
     if (!dir.exists) {

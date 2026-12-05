@@ -55,7 +55,8 @@
           "color": "#059669"
         }
       ],
-      "expo-document-picker"
+      "expo-document-picker",
+      "expo-audio"
     ],
     "experiments": {
       "typedRoutes": true,

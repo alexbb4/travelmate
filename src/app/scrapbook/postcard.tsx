@@ -15,7 +15,8 @@ import { captureRef } from 'react-native-view-shot';
 import { ConfirmDialog, type ConfirmDialogState } from '@/components/ConfirmDialog';
 import { MarkupOverlay } from '@/components/MarkupCanvas';
 import { getScrapbookEntry, type ScrapbookEntry } from '@/db/repository';
-import { parseMarkupDocument } from '@/domain/markup';
+import { EMPTY_MARKUP_DOC } from '@/domain/markup';
+import { parseScrapbookMediaList } from '@/domain/scrapbookMedia';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { useResponsive } from '@/theme/responsive';
 import { RADII } from '@/theme/tokens';
@@ -26,10 +27,17 @@ export default function SharePostcardScreen() {
   const { palette } = useAppTheme();
   const { formMaxWidth, horizontalPadding, isShortScreen } = useResponsive();
   const router = useRouter();
-  const { entryId } = useLocalSearchParams<{ entryId: string }>();
+  const { entryId, photoIdx } = useLocalSearchParams<{
+    entryId: string;
+    photoIdx?: string;
+  }>();
 
   const cardRef = useRef<React.ComponentRef<typeof View>>(null);
   const [entry, setEntry] = useState<ScrapbookEntry | null>(null);
+  const [selectedIdx, setSelectedIdx] = useState(() => {
+    const parsed = Number.parseInt(photoIdx ?? '0', 10);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+  });
   const [format, setFormat] = useState<PostcardFormat>('story');
   const [showMarkups, setShowMarkups] = useState(true);
   const [showCaption, setShowCaption] = useState(true);
@@ -39,8 +47,17 @@ export default function SharePostcardScreen() {
 
   useEffect(() => {
     if (!entryId) return;
-    getScrapbookEntry(entryId).then(setEntry);
-  }, [entryId]);
+    getScrapbookEntry(entryId).then((loaded) => {
+      setEntry(loaded);
+      if (loaded) {
+        const list = parseScrapbookMediaList(loaded);
+        const parsed = Number.parseInt(photoIdx ?? '0', 10);
+        const initial =
+          Number.isFinite(parsed) && parsed >= 0 && parsed < list.length ? parsed : 0;
+        setSelectedIdx(initial);
+      }
+    });
+  }, [entryId, photoIdx]);
 
   const handleExport = async () => {
     if (!cardRef.current) return;
@@ -84,7 +101,12 @@ export default function SharePostcardScreen() {
         ? 210
         : 250
       : 200;
-  const markupDoc = parseMarkupDocument(entry?.markupsJson);
+  const mediaItems = entry ? parseScrapbookMediaList(entry) : [];
+  const safeIdx =
+    mediaItems.length > 0 ? Math.min(Math.max(selectedIdx, 0), mediaItems.length - 1) : 0;
+  const activePhoto = mediaItems[safeIdx];
+  const activeImageUri = activePhoto?.uri ?? entry?.imageUri;
+  const markupDoc = activePhoto?.markups ?? EMPTY_MARKUP_DOC;
   const boundStyle = {
     width: '100%' as const,
     maxWidth: formMaxWidth,
@@ -145,6 +167,42 @@ export default function SharePostcardScreen() {
           })}
         </View>
 
+        {/* Multi-Photo Frame Switcher */}
+        {mediaItems.length > 1 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.framePickerRow}
+          >
+            {mediaItems.map((item, idx) => {
+              const active = idx === safeIdx;
+              return (
+                <Pressable
+                  key={item.id}
+                  onPress={() => setSelectedIdx(idx)}
+                  style={[
+                    styles.frameChip,
+                    {
+                      backgroundColor: active ? palette.accentSoft : palette.card,
+                      borderColor: active ? palette.accent : palette.border,
+                    },
+                  ]}
+                >
+                  <Image source={{ uri: item.uri }} style={styles.frameThumb} resizeMode="cover" />
+                  <Text
+                    style={[
+                      styles.frameChipText,
+                      { color: active ? palette.accent : palette.ink },
+                    ]}
+                  >
+                    Photo #{idx + 1}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        ) : null}
+
         {/* Capturable Postcard View */}
         <View
           ref={cardRef}
@@ -164,9 +222,9 @@ export default function SharePostcardScreen() {
               setImageSize({ width, height });
             }}
           >
-            {entry ? (
+            {activeImageUri ? (
               <Image
-                source={{ uri: entry.imageUri }}
+                source={{ uri: activeImageUri }}
                 style={styles.photo}
                 resizeMode="cover"
               />
@@ -316,6 +374,18 @@ const styles = StyleSheet.create({
   switcher: { flexDirection: 'row', padding: 4, borderRadius: 16, gap: 4 },
   switchItem: { flex: 1, paddingVertical: 8, borderRadius: 12, alignItems: 'center' },
   switchText: { fontSize: 12, fontWeight: '700' },
+  framePickerRow: { flexDirection: 'row', gap: 8 },
+  frameChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    padding: 5,
+    paddingRight: 10,
+    borderRadius: RADII.pill,
+    borderWidth: 1.5,
+  },
+  frameThumb: { width: 22, height: 22, borderRadius: 11 },
+  frameChipText: { fontSize: 11, fontWeight: '800' },
   postcardCard: {
     borderRadius: RADII.card,
     borderWidth: 1,
