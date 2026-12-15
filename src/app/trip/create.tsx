@@ -12,6 +12,10 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ConfirmDialog, type ConfirmDialogState } from '@/components/ConfirmDialog';
+import { GlassSurface } from '@/components/GlassSurface';
+import { KeyboardAwareContainer } from '@/components/KeyboardAwareContainer';
+import { LiquidBackdrop } from '@/components/LiquidBackdrop';
+import { MonthCalendar } from '@/components/MonthCalendar';
 import { PersonAvatar } from '@/components/PersonAvatar';
 import {
   applyTripMemberUpdate,
@@ -25,7 +29,7 @@ import {
   updateTrip,
   type Person,
 } from '@/db/repository';
-import { CURRENCIES } from '@/domain/currency';
+import { CURRENCIES, getCurrencyInfo, toMinorUnits } from '@/domain/currency';
 import type { ExpenseRecord } from '@/domain/settlement';
 import type { AddMemberStrategy, RemoveMemberStrategy } from '@/domain/tripReconcile';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -46,7 +50,9 @@ export default function CreateOrEditTripScreen() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [currency, setCurrency] = useState(defaultCurrency);
+  const [budgetCap, setBudgetCap] = useState('');
   const [currencyModalOpen, setCurrencyModalOpen] = useState(false);
+  const [calendarOpen, setCalendarOpen] = useState(true);
 
   const [people, setPeople] = useState<Person[]>([]);
   const [pickedIds, setPickedIds] = useState<Set<string>>(new Set(['self']));
@@ -88,6 +94,11 @@ export default function CreateOrEditTripScreen() {
         setStartDate(trip.startDate ?? '');
         setEndDate(trip.endDate ?? '');
         setCurrency(trip.defaultCurrency);
+        if (trip.budgetCapMinor && trip.budgetCapMinor > 0) {
+          const decimals = getCurrencyInfo(trip.defaultCurrency).decimals;
+          const major = trip.budgetCapMinor / Math.pow(10, decimals);
+          setBudgetCap(String(major));
+        }
       }
       const memberSet = new Set(members.map((m) => m.id));
       memberSet.add('self');
@@ -153,6 +164,9 @@ export default function CreateOrEditTripScreen() {
     chosenAdd: AddMemberStrategy,
     chosenRemove: RemoveMemberStrategy
   ) => {
+    const parsedCap = budgetCap.trim() ? toMinorUnits(budgetCap, currency) : 0;
+    const budgetCapMinor = parsedCap > 0 ? parsedCap : null;
+
     if (!tripId) {
       const trip = await createTrip({
         title,
@@ -160,6 +174,7 @@ export default function CreateOrEditTripScreen() {
         startDate: startDate || null,
         endDate: endDate || null,
         defaultCurrency: currency,
+        budgetCapMinor,
         memberIds: Array.from(pickedIds),
       });
       router.replace({ pathname: '/expense/add', params: { tripId: trip.id } });
@@ -172,6 +187,7 @@ export default function CreateOrEditTripScreen() {
       startDate: startDate || null,
       endDate: endDate || null,
       defaultCurrency: currency,
+      budgetCapMinor,
     });
     await applyTripMemberUpdate({
       tripId,
@@ -232,15 +248,15 @@ export default function CreateOrEditTripScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: palette.bg }]}>
+      <LiquidBackdrop />
       <View style={[styles.topBar, boundStyle, { paddingHorizontal: horizontalPadding }]}>
-        <Pressable
-          onPress={() => router.back()}
-          style={[styles.pillBtn, { backgroundColor: palette.tile }]}
-        >
-          <Text style={[styles.pillBtnText, { color: palette.ink }]}>← Back</Text>
+        <Pressable onPress={() => router.back()}>
+          <GlassSurface borderRadius={999} style={styles.pillBtn}>
+            <Text style={[styles.pillBtnText, { color: palette.ink }]}>← Back</Text>
+          </GlassSurface>
         </Pressable>
         <Text style={[styles.headerTitle, { color: palette.ink }]}>
-          {isEditing ? 'Edit Travel Pass' : 'New Travel Pass'}
+          {isEditing ? 'Edit Trip' : 'New Trip'}
         </Text>
         <Pressable
           onPress={handleSaveTrip}
@@ -252,6 +268,7 @@ export default function CreateOrEditTripScreen() {
         </Pressable>
       </View>
 
+      <KeyboardAwareContainer>
       <ScrollView
         contentContainerStyle={[
           styles.scroll,
@@ -259,14 +276,10 @@ export default function CreateOrEditTripScreen() {
           { paddingHorizontal: horizontalPadding },
         ]}
         keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
       >
         {/* Trip Details Card */}
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: palette.card, borderColor: palette.border },
-          ]}
-        >
+        <GlassSurface variant="card" borderRadius={18} style={styles.card}>
           <Text style={[styles.sectionLabel, { color: palette.muted }]}>
             TRIP DETAILS
             {isEditing && existingExpenses.length > 0
@@ -315,37 +328,74 @@ export default function CreateOrEditTripScreen() {
           />
 
           <View style={styles.rowTwo}>
-            <TextInput
-              value={startDate}
-              onChangeText={setStartDate}
-              placeholder="Start (e.g. Nov 22)"
-              placeholderTextColor={palette.muted}
+            <Pressable
+              onPress={() => setCalendarOpen((o) => !o)}
               style={[
                 styles.input,
                 styles.half,
                 {
                   backgroundColor: palette.tile,
-                  color: palette.ink,
-                  borderColor: palette.border,
+                  borderColor: startDate ? palette.accent : palette.border,
                 },
               ]}
-            />
-            <TextInput
-              value={endDate}
-              onChangeText={setEndDate}
-              placeholder="End (e.g. Nov 25)"
-              placeholderTextColor={palette.muted}
+            >
+              <Text style={{ fontSize: 10, fontWeight: '800', color: palette.muted }}>
+                START DATE
+              </Text>
+              <Text style={{ fontSize: 13, fontWeight: '800', color: startDate ? palette.ink : palette.muted, marginTop: 2 }}>
+                {startDate || 'Tap on calendar'}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setCalendarOpen((o) => !o)}
               style={[
                 styles.input,
                 styles.half,
                 {
                   backgroundColor: palette.tile,
-                  color: palette.ink,
-                  borderColor: palette.border,
+                  borderColor: endDate ? palette.accent : palette.border,
                 },
               ]}
-            />
+            >
+              <Text style={{ fontSize: 10, fontWeight: '800', color: palette.muted }}>
+                END DATE
+              </Text>
+              <Text style={{ fontSize: 13, fontWeight: '800', color: endDate ? palette.ink : palette.muted, marginTop: 2 }}>
+                {endDate || 'Tap 2nd date'}
+              </Text>
+            </Pressable>
           </View>
+
+          {calendarOpen ? (
+            <View style={{ gap: 6 }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={{ fontSize: 11, fontWeight: '700', color: palette.sub }}>
+                  1st tap sets Start Date • 2nd tap sets End Date
+                </Text>
+                {(startDate || endDate) ? (
+                  <Pressable
+                    onPress={() => {
+                      setStartDate('');
+                      setEndDate('');
+                    }}
+                  >
+                    <Text style={{ fontSize: 11, fontWeight: '800', color: palette.danger }}>
+                      Clear
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+              <MonthCalendar
+                mode="range"
+                startDate={startDate}
+                endDate={endDate}
+                onChangeRange={(s, e) => {
+                  setStartDate(s);
+                  setEndDate(e);
+                }}
+              />
+            </View>
+          ) : null}
 
           <Pressable
             onPress={() => setCurrencyModalOpen(true)}
@@ -361,15 +411,26 @@ export default function CreateOrEditTripScreen() {
               {currency} ▾
             </Text>
           </Pressable>
-        </View>
+
+          <TextInput
+            value={budgetCap}
+            onChangeText={setBudgetCap}
+            keyboardType="decimal-pad"
+            placeholder={`🎯 Optional Budget Cap in ${currency} (e.g. 25000)`}
+            placeholderTextColor={palette.muted}
+            style={[
+              styles.input,
+              {
+                backgroundColor: palette.tile,
+                color: palette.ink,
+                borderColor: palette.border,
+              },
+            ]}
+          />
+        </GlassSurface>
 
         {/* Hybrid People Picker Card */}
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: palette.card, borderColor: palette.border },
-          ]}
-        >
+        <GlassSurface variant="card" borderRadius={18} style={styles.card}>
           <View style={styles.peopleHeader}>
             <View>
               <Text style={[styles.peopleTitle, { color: palette.ink }]}>
@@ -441,7 +502,7 @@ export default function CreateOrEditTripScreen() {
               );
             })}
           </View>
-        </View>
+        </GlassSurface>
 
         {isEditing ? (
           <Pressable
@@ -457,6 +518,7 @@ export default function CreateOrEditTripScreen() {
           </Pressable>
         ) : null}
       </ScrollView>
+      </KeyboardAwareContainer>
 
       {/* Reconcile Existing Bills Sheet */}
       <Modal
@@ -670,6 +732,7 @@ export default function CreateOrEditTripScreen() {
         animationType="fade"
         onRequestClose={() => setAddPersonOpen(false)}
       >
+        <KeyboardAwareContainer>
         <Pressable style={styles.modalBackdrop} onPress={() => setAddPersonOpen(false)}>
           <Pressable
             style={[
@@ -746,6 +809,7 @@ export default function CreateOrEditTripScreen() {
             </View>
           </Pressable>
         </Pressable>
+        </KeyboardAwareContainer>
       </Modal>
 
       <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
@@ -761,11 +825,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  pillBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: RADII.pill },
-  pillBtnText: { fontSize: 12, fontWeight: '800' },
+  pillBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12 },
+  pillBtnText: { fontSize: 12, fontWeight: '700' },
   headerTitle: { fontSize: 15, fontWeight: '800' },
   scroll: { paddingBottom: 24, gap: 14 },
-  card: { borderRadius: RADII.card, borderWidth: 1, padding: 16, gap: 12 },
+  card: { borderRadius: 18, borderWidth: 1, padding: 16, gap: 12 },
   sectionLabel: { fontSize: 11, fontWeight: '800', letterSpacing: 0.7 },
   emojiRow: { gap: 8 },
   emojiChip: {

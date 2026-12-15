@@ -75,6 +75,7 @@ function RootNavigator() {
         <Stack.Screen name="trip/[id]/settle" />
         <Stack.Screen name="expense/add" />
         <Stack.Screen name="scrapbook/[id]" />
+        <Stack.Screen name="scrapbook/view/[id]" />
         <Stack.Screen name="scrapbook/postcard" />
         <Stack.Screen name="reminder" />
       </Stack>

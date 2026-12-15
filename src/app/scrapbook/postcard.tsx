@@ -13,6 +13,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { captureRef } from 'react-native-view-shot';
 
 import { ConfirmDialog, type ConfirmDialogState } from '@/components/ConfirmDialog';
+import { GlassSurface } from '@/components/GlassSurface';
+import { LiquidBackdrop } from '@/components/LiquidBackdrop';
 import { MarkupOverlay } from '@/components/MarkupCanvas';
 import { getScrapbookEntry, type ScrapbookEntry } from '@/db/repository';
 import { EMPTY_MARKUP_DOC } from '@/domain/markup';
@@ -24,7 +26,8 @@ import { RADII } from '@/theme/tokens';
 type PostcardFormat = 'story' | 'square' | 'polaroid';
 
 export default function SharePostcardScreen() {
-  const { palette } = useAppTheme();
+  const { palette, themeSpec } = useAppTheme();
+  const useGlass = themeSpec.surface.useBlur;
   const { formMaxWidth, horizontalPadding, isShortScreen } = useResponsive();
   const router = useRouter();
   const { entryId, photoIdx } = useLocalSearchParams<{
@@ -115,17 +118,20 @@ export default function SharePostcardScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: palette.bg }]}>
+      <LiquidBackdrop />
       <View style={[styles.topBar, boundStyle, { paddingHorizontal: horizontalPadding }]}>
-        <Pressable
-          onPress={() => router.back()}
-          style={[styles.pillBtn, { backgroundColor: palette.tile }]}
-        >
-          <Text style={[styles.pillBtnText, { color: palette.ink }]}>← Back</Text>
+        <Pressable onPress={() => router.back()}>
+          <GlassSurface borderRadius={999} style={styles.pillBtn}>
+            <Text style={[styles.pillBtnText, { color: palette.ink }]}>← Back</Text>
+          </GlassSurface>
         </Pressable>
         <Text style={[styles.headerTitle, { color: palette.ink }]}>Share Postcard</Text>
-        <View style={[styles.badge, { backgroundColor: palette.accentSoft }]}>
+        <GlassSurface
+          borderRadius={999}
+          style={[styles.badge, { backgroundColor: palette.accentSoft, borderColor: palette.accent }]}
+        >
           <Text style={[styles.badgeText, { color: palette.accent }]}>PNG Export</Text>
-        </View>
+        </GlassSurface>
       </View>
 
       <ScrollView
@@ -136,12 +142,15 @@ export default function SharePostcardScreen() {
         ]}
       >
         {/* Format Switcher */}
-        <View style={[styles.switcher, { backgroundColor: palette.tile }]}>
+        <GlassSurface
+          borderRadius={16}
+          style={[styles.switcher, { backgroundColor: useGlass ? palette.glassStrong : palette.tile }]}
+        >
           {(
             [
               { id: 'story', label: 'Story 9:16' },
               { id: 'square', label: 'Post 1:1' },
-              { id: 'polaroid', label: 'Polaroid' },
+              { id: 'polaroid', label: 'Framed Print' },
             ] as { id: PostcardFormat; label: string }[]
           ).map((f) => {
             const active = format === f.id;
@@ -165,9 +174,7 @@ export default function SharePostcardScreen() {
               </Pressable>
             );
           })}
-        </View>
-
-        {/* Multi-Photo Frame Switcher */}
+        </GlassSurface>
         {mediaItems.length > 1 ? (
           <ScrollView
             horizontal
@@ -292,34 +299,40 @@ export default function SharePostcardScreen() {
         <View style={styles.toggleRow}>
           <Pressable
             onPress={() => setShowMarkups((v) => !v)}
-            style={[
-              styles.toggleBtn,
-              {
-                backgroundColor: palette.card,
-                borderColor: showMarkups ? palette.accent : palette.border,
-              },
-            ]}
+            style={{ flex: 1 }}
           >
-            <Text style={[styles.toggleLabel, { color: palette.ink }]}>✏️ Markups</Text>
-            <Text style={[styles.toggleState, { color: palette.accent }]}>
-              {showMarkups ? 'ON' : 'OFF'}
-            </Text>
+            <GlassSurface
+              variant="card"
+              borderRadius={14}
+              style={[
+                styles.toggleBtn,
+                showMarkups && { borderColor: palette.accent },
+              ]}
+            >
+              <Text style={[styles.toggleLabel, { color: palette.ink }]}>✏️ Markups</Text>
+              <Text style={[styles.toggleState, { color: palette.accent }]}>
+                {showMarkups ? 'ON' : 'OFF'}
+              </Text>
+            </GlassSurface>
           </Pressable>
 
           <Pressable
             onPress={() => setShowCaption((v) => !v)}
-            style={[
-              styles.toggleBtn,
-              {
-                backgroundColor: palette.card,
-                borderColor: showCaption ? palette.accent : palette.border,
-              },
-            ]}
+            style={{ flex: 1 }}
           >
-            <Text style={[styles.toggleLabel, { color: palette.ink }]}>💬 Caption</Text>
-            <Text style={[styles.toggleState, { color: palette.accent }]}>
-              {showCaption ? 'ON' : 'OFF'}
-            </Text>
+            <GlassSurface
+              variant="card"
+              borderRadius={14}
+              style={[
+                styles.toggleBtn,
+                showCaption && { borderColor: palette.accent },
+              ]}
+            >
+              <Text style={[styles.toggleLabel, { color: palette.ink }]}>💬 Caption</Text>
+              <Text style={[styles.toggleState, { color: palette.accent }]}>
+                {showCaption ? 'ON' : 'OFF'}
+              </Text>
+            </GlassSurface>
           </Pressable>
         </View>
 
@@ -330,14 +343,14 @@ export default function SharePostcardScreen() {
             onPress={handleExport}
             style={[styles.socialBtn, { backgroundColor: '#DD2A7B' }]}
           >
-            <Text style={styles.socialWhite}>IG Stories</Text>
+            <Text style={styles.socialWhite}>Story</Text>
           </Pressable>
           <Pressable
             disabled={exporting}
             onPress={handleExport}
             style={[styles.socialBtn, { backgroundColor: '#16A34A' }]}
           >
-            <Text style={styles.socialWhite}>WA Status</Text>
+            <Text style={styles.socialWhite}>Share Status</Text>
           </Pressable>
           <Pressable
             disabled={exporting}
@@ -365,14 +378,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  pillBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: RADII.pill },
-  pillBtnText: { fontSize: 12, fontWeight: '800' },
+  pillBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12 },
+  pillBtnText: { fontSize: 12, fontWeight: '700' },
   headerTitle: { fontSize: 15, fontWeight: '800' },
-  badge: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: RADII.pill },
+  badge: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10 },
   badgeText: { fontSize: 11, fontWeight: '800' },
   scroll: { padding: 16, gap: 14 },
-  switcher: { flexDirection: 'row', padding: 4, borderRadius: 16, gap: 4 },
-  switchItem: { flex: 1, paddingVertical: 8, borderRadius: 12, alignItems: 'center' },
+  switcher: { flexDirection: 'row', padding: 4, borderRadius: 14, gap: 4 },
+  switchItem: { flex: 1, paddingVertical: 8, borderRadius: 10, alignItems: 'center' },
   switchText: { fontSize: 12, fontWeight: '700' },
   framePickerRow: { flexDirection: 'row', gap: 8 },
   frameChip: {
@@ -381,13 +394,13 @@ const styles = StyleSheet.create({
     gap: 6,
     padding: 5,
     paddingRight: 10,
-    borderRadius: RADII.pill,
+    borderRadius: 12,
     borderWidth: 1.5,
   },
-  frameThumb: { width: 22, height: 22, borderRadius: 11 },
+  frameThumb: { width: 22, height: 22, borderRadius: 8 },
   frameChipText: { fontSize: 11, fontWeight: '800' },
   postcardCard: {
-    borderRadius: RADII.card,
+    borderRadius: 18,
     borderWidth: 1,
     padding: 12,
     gap: 10,

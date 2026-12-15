@@ -8,13 +8,19 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { FeedSkeletonLoader, LoadMoreFooter } from '@/components/AppLoader';
+import { EditPencilIcon } from '@/components/GlassIcons';
+import { GlassSurface } from '@/components/GlassSurface';
+import { LiquidBackdrop } from '@/components/LiquidBackdrop';
+import { TripMembersModal } from '@/components/TripMembersModal';
 import { TripSnapsModal } from '@/components/TripSnapsModal';
 import {
+  countScrapbookEntriesByTrip,
   getTripMembers,
-  listScrapbookEntries,
-  listTrips,
+  listScrapbookEntriesPage,
+  listTripsPage,
   listTripExpenses,
   listTripSettlements,
   type ScrapbookEntry,
@@ -22,6 +28,7 @@ import {
 } from '@/db/repository';
 import { formatMinorAmount } from '@/domain/currency';
 import { summarizeTripByCurrency, type CurrencySummary, type ExpenseRecord } from '@/domain/settlement';
+import { computeBudgetStatus } from '@/domain/tripInsights';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { useResponsive } from '@/theme/responsive';
 import { RADII } from '@/theme/tokens';
@@ -35,46 +42,87 @@ interface TripCardData {
 }
 
 export default function TripsScreen() {
-  const { palette, ownerPersonId } = useAppTheme();
+  const { palette, themeSpec, ownerPersonId } = useAppTheme();
   const { galleryMaxWidth, horizontalPadding, tripColumns } = useResponsive();
+  const insets = useSafeAreaInsets();
   const router = useRouter();
+  const [headerHeight, setHeaderHeight] = useState(72);
+  const isFloatingHeader = themeSpec.chrome.headerMode === 'floating-blur';
+  const isFloatingDock = themeSpec.chrome.dockMode === 'floating-overlay';
+  const isLiquid = Boolean(themeSpec.surface.liquidGlass);
+  const useGlass = themeSpec.surface.useBlur;
   const [items, setItems] = useState<TripCardData[]>([]);
+  const [totalTrips, setTotalTrips] = useState(0);
+  const [loadingTrips, setLoadingTrips] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [allScrapbook, setAllScrapbook] = useState<ScrapbookEntry[]>([]);
+  const [countByTripMap, setCountByTripMap] = useState<Record<string, number>>({});
   const [snapPickerTrip, setSnapPickerTrip] = useState<Trip | null>(null);
+  const [membersModalTrip, setMembersModalTrip] = useState<Trip | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadTrips = useCallback(async () => {
-    const [trips, entries] = await Promise.all([listTrips(), listScrapbookEntries()]);
-    setAllScrapbook(entries);
-    const countByTrip: Record<string, number> = {};
-    for (const e of entries) {
-      if (e.tripId) countByTrip[e.tripId] = (countByTrip[e.tripId] ?? 0) + 1;
-    }
+  const TRIP_PAGE_SIZE = 20;
 
-    const enriched = await Promise.all(
-      trips.map(async (trip) => {
-        const [members, expenses, settlements] = await Promise.all([
-          getTripMembers(trip.id),
-          listTripExpenses(trip.id),
-          listTripSettlements(trip.id),
-        ]);
-        const summaries = summarizeTripByCurrency({
-          expenses,
-          settlements,
-          memberIds: members.map((m) => m.id),
-          ownerPersonId,
-        });
-        return {
-          trip,
-          memberCount: members.length,
-          summaries,
-          latestExpense: expenses[0] ?? null,
-          scrapbookCount: countByTrip[trip.id] ?? 0,
-        };
-      })
-    );
+  const enrichTrips = useCallback(
+    async (trips: Trip[], countByTrip: Record<string, number>) =>
+      Promise.all(
+        trips.map(async (trip) => {
+          const [members, expenses, settlements] = await Promise.all([
+            getTripMembers(trip.id),
+            listTripExpenses(trip.id),
+            listTripSettlements(trip.id),
+          ]);
+          const summaries = summarizeTripByCurrency({
+            expenses,
+            settlements,
+            memberIds: members.map((m) => m.id),
+            ownerPersonId,
+          });
+          return {
+            trip,
+            memberCount: members.length,
+            summaries,
+            latestExpense: expenses[0] ?? null,
+            scrapbookCount: countByTrip[trip.id] ?? 0,
+          };
+        })
+      ),
+    [ownerPersonId]
+  );
+
+  const loadTrips = useCallback(async () => {
+    const [pageRes, countByTrip] = await Promise.all([
+      listTripsPage(TRIP_PAGE_SIZE, 0),
+      countScrapbookEntriesByTrip(),
+    ]);
+    setCountByTripMap(countByTrip);
+    setTotalTrips(pageRes.total);
+
+    const enriched = await enrichTrips(pageRes.items, countByTrip);
     setItems(enriched);
-  }, [ownerPersonId]);
+    setLoadingTrips(false);
+  }, [enrichTrips]);
+
+  const handleLoadMoreTrips = async () => {
+    if (loadingMore || items.length >= totalTrips) return;
+    setLoadingMore(true);
+    try {
+      const pageRes = await listTripsPage(TRIP_PAGE_SIZE, items.length);
+      const enriched = await enrichTrips(pageRes.items, countByTripMap);
+      setItems((prev) => [...prev, ...enriched]);
+      setTotalTrips(pageRes.total);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const handleOpenSnapPicker = async (trip: Trip) => {
+    if (allScrapbook.length === 0) {
+      const page = await listScrapbookEntriesPage({ limit: 40, offset: 0 });
+      setAllScrapbook(page.items);
+    }
+    setSnapPickerTrip(trip);
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -94,47 +142,83 @@ export default function TripsScreen() {
     alignSelf: 'center' as const,
   };
 
-  return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: palette.bg }]} edges={['top']}>
-      <View
-        style={[
-          styles.header,
-          boundStyle,
-          { paddingHorizontal: horizontalPadding },
-        ]}
-      >
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={[styles.title, { color: palette.ink }]} numberOfLines={1}>
-            Trips Wallet
-          </Text>
-          <Text style={[styles.subtitle, { color: palette.sub }]}>
-            Travel passes & shared bills
-          </Text>
-        </View>
-        <Pressable
-          onPress={() => router.push('/trip/create')}
-          style={[styles.newBtn, { backgroundColor: palette.ink }]}
-        >
-          <Text style={[styles.newBtnText, { color: palette.bg }]}>+ Trip</Text>
-        </Pressable>
+  const headerBlock = (
+    <View
+      onLayout={(e) => setHeaderHeight(e.nativeEvent.layout.height)}
+      style={[
+        styles.header,
+        boundStyle,
+        { paddingHorizontal: horizontalPadding },
+      ]}
+    >
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={[styles.title, { color: palette.ink }]} numberOfLines={1}>
+          Trips
+        </Text>
+        <Text style={[styles.subtitle, { color: palette.sub }]}>
+          Trips, shared bills &amp; balances
+        </Text>
       </View>
+      <Pressable onPress={() => router.push('/trip/create')}>
+        <GlassSurface borderRadius={999} style={styles.newBtn}>
+          <Text style={[styles.newBtnText, { color: palette.ink }]}>+ New Trip</Text>
+        </GlassSurface>
+      </Pressable>
+    </View>
+  );
+
+  return (
+    <View style={[styles.safe, { backgroundColor: palette.bg }]}>
+      <LiquidBackdrop />
+      {useGlass ? (
+        <GlassSurface
+          variant="dock"
+          borderRadius={0}
+          style={[
+            styles.floatingTopWrap,
+            {
+              paddingTop: insets.top + 4,
+              borderLeftWidth: 0,
+              borderRightWidth: 0,
+              borderTopWidth: 0,
+            },
+          ]}
+        >
+          {headerBlock}
+        </GlassSurface>
+      ) : (
+        <View
+          style={[
+            styles.solidTopWrap,
+            {
+              paddingTop: insets.top + 4,
+              backgroundColor: palette.bg,
+              borderBottomWidth: 1,
+              borderBottomColor: palette.border,
+            },
+          ]}
+        >
+          {headerBlock}
+        </View>
+      )}
 
       <ScrollView
         contentContainerStyle={[
           styles.scroll,
           boundStyle,
-          { paddingHorizontal: horizontalPadding },
+          {
+            paddingHorizontal: horizontalPadding,
+            paddingTop: useGlass ? headerHeight + insets.top + 14 : 12,
+            paddingBottom: isFloatingDock ? 104 : 24,
+          },
           tripColumns === 2 && styles.scrollTwoCol,
         ]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
       >
-        {items.length === 0 ? (
-          <View
-            style={[
-              styles.emptyCard,
-              { backgroundColor: palette.card, borderColor: palette.border },
-            ]}
-          >
+        {loadingTrips && items.length === 0 ? (
+          <FeedSkeletonLoader count={3} />
+        ) : items.length === 0 ? (
+          <GlassSurface variant="card" borderRadius={22} style={styles.emptyCard}>
             <Text style={styles.emptyEmoji}>🧳</Text>
             <Text style={[styles.emptyTitle, { color: palette.ink }]}>
               No trips yet
@@ -147,10 +231,10 @@ export default function TripsScreen() {
               style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
             >
               <Text style={[styles.primaryBtnText, { color: palette.accentInk }]}>
-                + Create First Trip
+                + Create Trip
               </Text>
             </Pressable>
-          </View>
+          </GlassSurface>
         ) : (
           items.map(({ trip, memberCount, summaries, latestExpense, scrapbookCount }) => {
             const primarySummary = summaries[0];
@@ -159,6 +243,8 @@ export default function TripsScreen() {
                 ? summaries.map((s) => s.currencyCode).join(' / ')
                 : trip.defaultCurrency;
             const allSettled = summaries.length > 0 && summaries.every((s) => s.isSettled);
+            const openTripDetail = () =>
+              router.push({ pathname: '/trip/[id]/settle', params: { id: trip.id } });
 
             return (
               <View
@@ -168,28 +254,86 @@ export default function TripsScreen() {
                   tripColumns === 2 && { width: '48.8%' },
                 ]}
               >
-                <View
-                  style={[
-                    styles.passCard,
-                    { backgroundColor: palette.card, borderColor: palette.border },
-                  ]}
+                <GlassSurface
+                  variant="card"
+                  borderRadius={useGlass ? 22 : 18}
+                  style={styles.passCard}
                 >
                   <View style={styles.passTop}>
                     <View style={styles.passTopRow}>
-                      <View
-                        style={[
-                          styles.badge,
-                          { backgroundColor: palette.accentSoft },
-                        ]}
+                      <Pressable
+                        onPress={openTripDetail}
+                        style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}
                       >
-                        <Text style={[styles.badgeText, { color: palette.accent }]}>
-                          {allSettled ? 'SETTLED ✓' : 'ACTIVE PASS'} • {currencyBadges}
-                        </Text>
-                      </View>
+                        <View
+                          style={[
+                            styles.badge,
+                            {
+                              backgroundColor: useGlass
+                                ? palette.glassStrong
+                                : palette.accentSoft,
+                              borderColor: useGlass ? palette.glassBorder : 'transparent',
+                              borderWidth: useGlass ? 1 : 0,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.badgeText,
+                              { color: palette.accent },
+                            ]}
+                          >
+                            {allSettled ? 'SETTLED ✓' : 'ACTIVE TRIP'} • {currencyBadges}
+                          </Text>
+                        </View>
+                      </Pressable>
                       <View style={styles.passTopRight}>
-                        <Text style={[styles.memberText, { color: palette.muted }]}>
-                          {memberCount} {memberCount === 1 ? 'Person' : 'People'}
-                        </Text>
+                        <Pressable
+                          onPress={() => setMembersModalTrip(trip)}
+                          accessibilityLabel={`View ${trip.title} members`}
+                          style={[
+                            styles.editPill,
+                            {
+                              backgroundColor: useGlass ? palette.glassStrong : palette.tile,
+                              borderColor: useGlass ? palette.glassBorder : 'transparent',
+                              borderWidth: useGlass ? 1 : 0,
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              gap: 4,
+                            },
+                          ]}
+                        >
+                          <Text style={[styles.memberText, { color: palette.ink, fontWeight: '800' }]}>
+                            👥 {memberCount}
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => {
+                            if (scrapbookCount === 0) {
+                              handleOpenSnapPicker(trip);
+                            } else {
+                              router.push({
+                                pathname: '/(tabs)',
+                                params: { tripId: trip.id, from: 'trips' },
+                              });
+                            }
+                          }}
+                          style={[
+                            styles.editPill,
+                            {
+                              backgroundColor: useGlass ? palette.glassStrong : palette.tile,
+                              borderColor: useGlass ? palette.glassBorder : 'transparent',
+                              borderWidth: useGlass ? 1 : 0,
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              gap: 4,
+                            },
+                          ]}
+                        >
+                          <Text style={[styles.memberText, { color: palette.sub }]}>
+                            📷 {scrapbookCount}
+                          </Text>
+                        </Pressable>
                         <Pressable
                           onPress={() =>
                             router.push({
@@ -197,181 +341,285 @@ export default function TripsScreen() {
                               params: { tripId: trip.id },
                             })
                           }
-                          style={[styles.editPill, { backgroundColor: palette.tile }]}
+                          accessibilityLabel={`Edit ${trip.title}`}
+                          style={[
+                            styles.editPill,
+                            {
+                              backgroundColor: useGlass ? palette.glassStrong : palette.tile,
+                              borderColor: useGlass ? palette.glassBorder : 'transparent',
+                              borderWidth: useGlass ? 1 : 0,
+                            },
+                          ]}
                         >
-                          <Text style={[styles.editPillText, { color: palette.ink }]}>
-                            ✏️
-                          </Text>
+                          <EditPencilIcon color={palette.sub} size={13} />
                         </Pressable>
                       </View>
                     </View>
 
-                    <View style={styles.passMainRow}>
-                      <View style={styles.passTitleCol}>
-                        <Text style={[styles.tripTitle, { color: palette.ink }]}>
-                          {trip.emoji} {trip.title}
-                        </Text>
-                        <Text style={[styles.tripDates, { color: palette.sub }]}>
-                          {trip.startDate || trip.endDate
-                            ? `${trip.startDate ?? ''} ${trip.endDate ? `– ${trip.endDate}` : ''}`.trim()
-                            : 'Ongoing trip'}
-                        </Text>
-                      </View>
-                      <View style={styles.passTotalCol}>
-                        <Text style={[styles.totalLabel, { color: palette.muted }]}>
-                          Total
-                        </Text>
-                        <Text style={[styles.totalValue, { color: palette.ink }]}>
-                          {primarySummary
-                            ? formatMinorAmount(
-                                primarySummary.totalSpendMinor,
-                                primarySummary.currencyCode
-                              )
-                            : formatMinorAmount(0, trip.defaultCurrency)}
-                        </Text>
-                        {summaries.length > 1 ? (
-                          <Text style={[styles.extraCurrencies, { color: palette.warm }]}>
-                            +{summaries.length - 1} more currency
+                    <Pressable
+                      onPress={openTripDetail}
+                      style={({ pressed }) => [
+                        { gap: 10 },
+                        pressed && { opacity: 0.84 },
+                      ]}
+                    >
+                      <View style={styles.passMainRow}>
+                        <View style={styles.passTitleCol}>
+                          <Text style={[styles.tripTitle, { color: palette.ink }]}>
+                            {trip.emoji} {trip.title}
                           </Text>
-                        ) : null}
+                          <Text style={[styles.tripDates, { color: palette.sub }]}>
+                            {trip.startDate || trip.endDate
+                              ? `${trip.startDate ?? ''} ${trip.endDate ? `– ${trip.endDate}` : ''}`.trim()
+                              : 'Ongoing trip'}
+                          </Text>
+                        </View>
+                        <View style={styles.passTotalCol}>
+                          <Text style={[styles.totalLabel, { color: palette.muted }]}>
+                            Total
+                          </Text>
+                          <Text style={[styles.totalValue, { color: palette.ink }]}>
+                            {primarySummary
+                              ? formatMinorAmount(
+                                  primarySummary.totalSpendMinor,
+                                  primarySummary.currencyCode
+                                )
+                              : formatMinorAmount(0, trip.defaultCurrency)}
+                          </Text>
+                          {summaries.length > 1 ? (
+                            <Text style={[styles.extraCurrencies, { color: palette.warm }]}>
+                              +{summaries.length - 1} more currency
+                            </Text>
+                          ) : null}
+                        </View>
                       </View>
-                    </View>
+
+                      {trip.budgetCapMinor && trip.budgetCapMinor > 0 ? (() => {
+                        const spent =
+                          summaries.find((s) => s.currencyCode === trip.defaultCurrency)
+                            ?.totalSpendMinor ?? 0;
+                        const b = computeBudgetStatus(trip.budgetCapMinor, spent);
+                        const barColor =
+                          b.tone === 'over'
+                            ? palette.danger
+                            : b.tone === 'warning'
+                            ? palette.warm
+                            : palette.accent;
+                        return (
+                          <View style={styles.budgetWrap}>
+                            <View style={styles.budgetHead}>
+                              <Text style={[styles.budgetText, { color: palette.sub }]}>
+                                🎯 Budget: {formatMinorAmount(b.spentMinor, trip.defaultCurrency)} /{' '}
+                                {formatMinorAmount(b.capMinor, trip.defaultCurrency)}
+                              </Text>
+                              <Text style={[styles.budgetPct, { color: barColor }]}>
+                                {b.tone === 'over'
+                                  ? `Over by ${formatMinorAmount(
+                                      Math.abs(b.remainingMinor),
+                                      trip.defaultCurrency
+                                    )}`
+                                  : `${b.percentUsed}%`}
+                              </Text>
+                            </View>
+                            <View
+                              style={[
+                                styles.budgetTrack,
+                                { backgroundColor: useGlass ? palette.glassStrong : palette.tile },
+                              ]}
+                            >
+                              <View
+                                style={[
+                                  styles.budgetFill,
+                                  {
+                                    backgroundColor: barColor,
+                                    width: `${Math.min(100, b.percentUsed)}%`,
+                                  },
+                                ]}
+                              />
+                            </View>
+                          </View>
+                        );
+                      })() : null}
+
+                      <View style={styles.detailHintRow}>
+                        <Text style={[styles.detailHintText, { color: palette.accent }]}>
+                          Tap to view itinerary, bills &amp; balances ›
+                        </Text>
+                      </View>
+                    </Pressable>
                   </View>
 
                   <View
                     style={[
                       styles.passFooter,
-                      { backgroundColor: palette.tile, borderTopColor: palette.border },
+                      {
+                        backgroundColor: useGlass ? 'transparent' : palette.tile,
+                        borderTopColor: useGlass ? palette.glassBorder : palette.border,
+                      },
                     ]}
                   >
-                    <Text
-                      style={[
-                        styles.netText,
-                        {
-                          color:
-                            !primarySummary || primarySummary.ownerNetMinor >= 0
-                              ? palette.accent
-                              : palette.danger,
-                        },
-                      ]}
-                    >
-                      {!primarySummary
-                        ? 'No bills yet'
-                        : primarySummary.ownerNetMinor > 0
-                        ? `You get ${formatMinorAmount(
-                            primarySummary.ownerNetMinor,
-                            primarySummary.currencyCode,
-                            { signed: true }
-                          )}`
-                        : primarySummary.ownerNetMinor < 0
-                        ? `You owe ${formatMinorAmount(
-                            Math.abs(primarySummary.ownerNetMinor),
-                            primarySummary.currencyCode
-                          )}`
-                        : 'You are settled ✓'}
-                    </Text>
+                    <Pressable onPress={openTripDetail} style={{ flexShrink: 1 }}>
+                      <Text
+                        style={[
+                          styles.netText,
+                          {
+                            color:
+                              !primarySummary || primarySummary.ownerNetMinor >= 0
+                                ? palette.accent
+                                : palette.danger,
+                          },
+                        ]}
+                      >
+                        {!primarySummary
+                          ? 'No bills yet'
+                          : primarySummary.ownerNetMinor > 0
+                          ? `You get ${formatMinorAmount(
+                              primarySummary.ownerNetMinor,
+                              primarySummary.currencyCode,
+                              { signed: true }
+                            )}`
+                          : primarySummary.ownerNetMinor < 0
+                          ? `You owe ${formatMinorAmount(
+                              Math.abs(primarySummary.ownerNetMinor),
+                              primarySummary.currencyCode
+                            )}`
+                          : 'You are settled ✓'}
+                      </Text>
+                    </Pressable>
 
                     <View style={styles.footerActions}>
                       <Pressable
                         onPress={() =>
                           router.push({ pathname: '/expense/add', params: { tripId: trip.id } })
                         }
-                        style={[styles.actionBtn, { backgroundColor: palette.ink }]}
                       >
-                        <Text style={[styles.actionBtnText, { color: palette.bg }]}>
-                          + Expense
-                        </Text>
+                        {useGlass ? (
+                          <GlassSurface borderRadius={999} style={styles.actionBtn}>
+                            <Text style={[styles.actionBtnText, { color: palette.ink }]}>
+                              + Expense
+                            </Text>
+                          </GlassSurface>
+                        ) : (
+                          <View style={[styles.actionBtn, { backgroundColor: palette.ink }]}>
+                            <Text style={[styles.actionBtnText, { color: palette.bg }]}>
+                              + Expense
+                            </Text>
+                          </View>
+                        )}
                       </Pressable>
                       <Pressable
-                        onPress={() =>
-                          router.push({
-                            pathname: '/trip/[id]/settle',
-                            params: { id: trip.id },
-                          })
-                        }
-                        style={[styles.actionBtn, { backgroundColor: palette.accent }]}
+                        onPress={openTripDetail}
                       >
-                        <Text style={[styles.actionBtnText, { color: palette.accentInk }]}>
-                          Settle
-                        </Text>
+                        {useGlass ? (
+                          <GlassSurface
+                            borderRadius={999}
+                            style={[
+                              styles.actionBtn,
+                              {
+                                backgroundColor: palette.glassStrong,
+                                borderColor: palette.glassBorder,
+                              },
+                            ]}
+                          >
+                            <Text style={[styles.actionBtnText, { color: palette.accent }]}>
+                              ✓ Settle
+                            </Text>
+                          </GlassSurface>
+                        ) : (
+                          <View style={[styles.actionBtn, { backgroundColor: palette.accent }]}>
+                            <Text style={[styles.actionBtnText, { color: palette.accentInk }]}>
+                              Settle
+                            </Text>
+                          </View>
+                        )}
                       </Pressable>
                     </View>
                   </View>
-                </View>
+                </GlassSurface>
 
-                <View style={styles.bentoRow}>
-                  <Pressable
-                    onPress={() =>
-                      router.push({ pathname: '/expense/add', params: { tripId: trip.id } })
-                    }
-                    style={[
-                      styles.bentoTile,
-                      { backgroundColor: palette.card, borderColor: palette.border },
-                    ]}
-                  >
-                    <Text style={[styles.bentoKicker, { color: palette.warm }]}>
-                      💸 Latest Split
-                    </Text>
-                    <Text
-                      style={[styles.bentoHeadline, { color: palette.ink }]}
-                      numberOfLines={1}
-                    >
-                      {latestExpense
-                        ? `${latestExpense.title} ${formatMinorAmount(
-                            latestExpense.amountMinor,
-                            latestExpense.currencyCode
-                          )}`
-                        : 'Log first bill'}
-                    </Text>
-                    <Text style={[styles.bentoSub, { color: palette.sub }]}>
-                      {latestExpense
-                        ? `${latestExpense.splits.length} of ${memberCount} people`
-                        : 'Tap for numpad entry'}
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    onPress={() => {
-                      if (scrapbookCount === 0) {
-                        setSnapPickerTrip(trip);
-                      } else {
-                        router.push({ pathname: '/(tabs)', params: { tripId: trip.id } });
+                {!useGlass ? (
+                  <View style={styles.bentoRow}>
+                    <Pressable
+                      onPress={() =>
+                        router.push({ pathname: '/expense/add', params: { tripId: trip.id } })
                       }
-                    }}
-                    style={[
-                      styles.bentoTile,
-                      { backgroundColor: palette.card, borderColor: palette.border },
-                    ]}
-                  >
-                    <View style={styles.bentoHeadRow}>
-                      <Text style={[styles.bentoKicker, { color: palette.accent }]} numberOfLines={1}>
-                        📷 Memories
+                      style={[
+                        styles.bentoTile,
+                        { backgroundColor: palette.card, borderColor: palette.border },
+                      ]}
+                    >
+                      <Text style={[styles.bentoKicker, { color: palette.warm }]}>
+                        💸 Latest Split
                       </Text>
-                      <Pressable
-                        onPress={(e) => {
-                          e.stopPropagation();
-                          setSnapPickerTrip(trip);
-                        }}
-                        hitSlop={6}
-                        style={[styles.linkSnapChip, { backgroundColor: palette.accentSoft }]}
+                      <Text
+                        style={[styles.bentoHeadline, { color: palette.ink }]}
+                        numberOfLines={1}
                       >
-                        <Text style={[styles.linkSnapText, { color: palette.accent }]}>
-                          + Link
+                        {latestExpense
+                          ? `${latestExpense.title} ${formatMinorAmount(
+                              latestExpense.amountMinor,
+                              latestExpense.currencyCode
+                            )}`
+                          : 'Log first bill'}
+                      </Text>
+                      <Text style={[styles.bentoSub, { color: palette.sub }]}>
+                        {latestExpense
+                          ? `${latestExpense.splits.length} of ${memberCount} people`
+                          : 'Tap to add an expense'}
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => {
+                        if (scrapbookCount === 0) {
+                          setSnapPickerTrip(trip);
+                        } else {
+                          router.push({ pathname: '/(tabs)', params: { tripId: trip.id } });
+                        }
+                      }}
+                      style={[
+                        styles.bentoTile,
+                        { backgroundColor: palette.card, borderColor: palette.border },
+                      ]}
+                    >
+                      <View style={styles.bentoHeadRow}>
+                        <Text style={[styles.bentoKicker, { color: palette.accent }]} numberOfLines={1}>
+                          📷 Memories
                         </Text>
-                      </Pressable>
-                    </View>
-                    <Text style={[styles.bentoHeadline, { color: palette.ink }]}>
-                      {scrapbookCount} {scrapbookCount === 1 ? 'Snap' : 'Snaps'}
-                    </Text>
-                    <Text style={[styles.bentoSub, { color: palette.sub }]}>
-                      {scrapbookCount === 0 ? 'Tap to attach photos' : 'View timeline →'}
-                    </Text>
-                  </Pressable>
-                </View>
+                        <Pressable
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            handleOpenSnapPicker(trip);
+                          }}
+                          hitSlop={6}
+                          style={[styles.linkSnapChip, { backgroundColor: palette.accentSoft }]}
+                        >
+                          <Text style={[styles.linkSnapText, { color: palette.accent }]}>
+                            + Link
+                          </Text>
+                        </Pressable>
+                      </View>
+                      <Text style={[styles.bentoHeadline, { color: palette.ink }]}>
+                        {scrapbookCount} {scrapbookCount === 1 ? 'Snap' : 'Snaps'}
+                      </Text>
+                      <Text style={[styles.bentoSub, { color: palette.sub }]}>
+                        {scrapbookCount === 0 ? 'Tap to attach photos' : 'View timeline →'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
               </View>
             );
           })
         )}
+
+        <LoadMoreFooter
+          loadedCount={items.length}
+          totalCount={totalTrips}
+          loadingMore={loadingMore}
+          onLoadMore={handleLoadMoreTrips}
+          itemNoun="trips"
+        />
       </ScrollView>
 
       <TripSnapsModal
@@ -382,12 +630,29 @@ export default function TripsScreen() {
         onUpdated={loadTrips}
         onClose={() => setSnapPickerTrip(null)}
       />
-    </SafeAreaView>
+
+      <TripMembersModal
+        visible={Boolean(membersModalTrip)}
+        trip={membersModalTrip}
+        onUpdated={loadTrips}
+        onClose={() => setMembersModalTrip(null)}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  floatingTopWrap: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 20,
+  },
+  solidTopWrap: {
+    zIndex: 20,
+  },
   header: {
     paddingHorizontal: 18,
     paddingTop: 8,
@@ -401,9 +666,18 @@ const styles = StyleSheet.create({
   newBtn: {
     paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: RADII.pill,
+    borderRadius: 12,
   },
-  newBtnText: { fontSize: 12, fontWeight: '800' },
+  detailHintRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+  detailHintText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  newBtnText: { fontSize: 12, fontWeight: '700' },
   scroll: { paddingBottom: 24, gap: 16 },
   scrollTwoCol: {
     flexDirection: 'row',
@@ -432,7 +706,7 @@ const styles = StyleSheet.create({
   primaryBtnText: { fontSize: 13, fontWeight: '800' },
   passBlock: { gap: 10 },
   passCard: {
-    borderRadius: RADII.card,
+    borderRadius: 18,
     borderWidth: 1,
     overflow: 'hidden',
   },
@@ -477,7 +751,7 @@ const styles = StyleSheet.create({
   actionBtn: {
     paddingHorizontal: 12,
     paddingVertical: 8,
-    borderRadius: RADII.pill,
+    borderRadius: 12,
   },
   actionBtnText: { fontSize: 12, fontWeight: '800' },
   bentoRow: { flexDirection: 'row', gap: 10 },
@@ -505,4 +779,10 @@ const styles = StyleSheet.create({
   bentoKicker: { fontSize: 11, fontWeight: '800', flexShrink: 1 },
   bentoHeadline: { fontSize: 13, fontWeight: '800' },
   bentoSub: { fontSize: 11 },
+  budgetWrap: { marginTop: 4, gap: 4 },
+  budgetHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  budgetText: { fontSize: 11, fontWeight: '700' },
+  budgetPct: { fontSize: 11, fontWeight: '900' },
+  budgetTrack: { height: 6, borderRadius: 999, overflow: 'hidden' },
+  budgetFill: { height: '100%', borderRadius: 999 },
 });

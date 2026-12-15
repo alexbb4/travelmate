@@ -16,6 +16,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ConfirmDialog, type ConfirmDialogState } from '@/components/ConfirmDialog';
+import { GlassSurface } from '@/components/GlassSurface';
+import { LiquidBackdrop } from '@/components/LiquidBackdrop';
 import { MarkupOverlay } from '@/components/MarkupCanvas';
 import { TripTagModal } from '@/components/TripTagModal';
 import { VoiceNoteRecorderCard } from '@/components/VoiceAudioBar';
@@ -33,6 +35,7 @@ import {
   parseMarkupDocument,
   type MarkupDocument,
   type MarkupStroke,
+  type MarkupTextSize,
   type MarkupTool,
 } from '@/domain/markup';
 import {
@@ -42,6 +45,8 @@ import {
   serializeScrapbookMediaList,
   type ScrapbookPhotoItem,
 } from '@/domain/scrapbookMedia';
+import { VIBE_TAGS } from '@/domain/tripInsights';
+import { detectCurrentLocation } from '@/services/location';
 import {
   pickImageFromCamera,
   pickMultipleImagesFromGallery,
@@ -58,11 +63,13 @@ const TOOLS: { id: MarkupTool; icon: string; label: string }[] = [
   { id: 'highlighter', icon: '🖍️', label: 'Glow' },
   { id: 'arrow', icon: '↗️', label: 'Arrow' },
   { id: 'circle', icon: '⭕', label: 'Circle' },
+  { id: 'text', icon: '🔤', label: 'Text' },
   { id: 'pin', icon: '📌', label: 'Pin' },
 ];
 
 export default function MarkupStudioScreen() {
-  const { palette } = useAppTheme();
+  const { palette, themeSpec } = useAppTheme();
+  const useGlass = themeSpec.surface.useBlur;
   const { formMaxWidth, horizontalPadding, isShortScreen, isCompactPhone } =
     useResponsive();
   const router = useRouter();
@@ -73,11 +80,17 @@ export default function MarkupStudioScreen() {
   const [title, setTitle] = useState('');
   const [caption, setCaption] = useState('');
   const [locationLabel, setLocationLabel] = useState('');
+  const [latitude, setLatitude] = useState<number | null>(null);
+  const [longitude, setLongitude] = useState<number | null>(null);
+  const [locationManualMode, setLocationManualMode] = useState(false);
+  const [locatingGps, setLocatingGps] = useState(false);
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
   const [mediaItems, setMediaItems] = useState<ScrapbookPhotoItem[]>([]);
   const [activePhotoIdx, setActivePhotoIdx] = useState(0);
   const [audioUri, setAudioUri] = useState<string | null>(null);
   const [audioDurationSec, setAudioDurationSec] = useState<number | null>(null);
+  const [isFavorite, setIsFavorite] = useState(false);
+  const [vibeTag, setVibeTag] = useState<string | null>(null);
   const [addPhotoModalOpen, setAddPhotoModalOpen] = useState(false);
 
   const [doc, setDoc] = useState<MarkupDocument>(EMPTY_MARKUP_DOC);
@@ -89,8 +102,11 @@ export default function MarkupStudioScreen() {
   const [canvasSize, setCanvasSize] = useState({ width: 320, height: 320 });
 
   const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [modalKind, setModalKind] = useState<'pin' | 'text'>('pin');
   const [editingPinId, setEditingPinId] = useState<string | null>(null);
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
+  const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
+  const [textSize, setTextSize] = useState<MarkupTextSize>('md');
   const [pendingPinCoords, setPendingPinCoords] = useState({ x: 0.4, y: 0.4 });
   const [pinText, setPinText] = useState('');
   const [tripModalOpen, setTripModalOpen] = useState(false);
@@ -102,6 +118,7 @@ export default function MarkupStudioScreen() {
   const docRef = useRef(doc);
   const selectedPinRef = useRef(selectedPinId);
   const draggingPinIdRef = useRef<string | null>(null);
+  const draggingTextIdRef = useRef<string | null>(null);
   const dragSnapshotRef = useRef<MarkupDocument | null>(null);
   const draftStrokeRef = useRef<MarkupStroke | null>(null);
 
@@ -110,6 +127,8 @@ export default function MarkupStudioScreen() {
   canvasSizeRef.current = canvasSize;
   docRef.current = doc;
   selectedPinRef.current = selectedPinId;
+  const selectedTextRef = useRef(selectedTextId);
+  selectedTextRef.current = selectedTextId;
 
   const activeIdxRef = useRef(activePhotoIdx);
   activeIdxRef.current = activePhotoIdx;
@@ -138,12 +157,31 @@ export default function MarkupStudioScreen() {
       setTitle(loaded.title);
       setCaption(loaded.caption ?? '');
       setLocationLabel(loaded.locationLabel ?? '');
+      setLatitude(loaded.latitude ?? null);
+      setLongitude(loaded.longitude ?? null);
       setSelectedTripId(loaded.tripId);
       setAudioUri(loaded.audioUri ?? null);
       setAudioDurationSec(loaded.audioDurationSec ?? null);
+      setIsFavorite(loaded.isFavorite);
+      setVibeTag(loaded.vibeTag ?? null);
       setMediaItems(list);
       setActivePhotoIdx(0);
       setDoc(list[0]?.markups ?? parseMarkupDocument(loaded.markupsJson));
+
+      if (!loaded.locationLabel && loaded.latitude == null) {
+        setLocatingGps(true);
+        detectCurrentLocation().then((loc) => {
+          setLocatingGps(false);
+          if (loc.granted) {
+            setLatitude(loc.latitude);
+            setLongitude(loc.longitude);
+            if (loc.label) setLocationLabel(loc.label);
+            setLocationManualMode(false);
+          } else {
+            setLocationManualMode(true);
+          }
+        });
+      }
     });
   }, [id]);
 
@@ -231,9 +269,23 @@ export default function MarkupStudioScreen() {
             return;
           }
 
-          setSelectedPinId(null);
+          // Check near existing text item to drag/select
+          const nearText = (docRef.current.texts ?? []).find(
+            (t) => Math.abs(t.x - pt.x) < 0.14 && Math.abs(t.y - pt.y) < 0.09
+          );
+          if (nearText && (selectedTextRef.current === nearText.id || toolRef.current === 'text')) {
+            draggingTextIdRef.current = nearText.id;
+            dragSnapshotRef.current = docRef.current;
+            setSelectedTextId(nearText.id);
+            setSelectedPinId(null);
+            return;
+          }
 
-          if (toolRef.current === 'pin') {
+          setSelectedPinId(null);
+          setSelectedTextId(null);
+
+          if (toolRef.current === 'pin' || toolRef.current === 'text') {
+            setModalKind(toolRef.current === 'text' ? 'text' : 'pin');
             setEditingPinId(null);
             setPendingPinCoords(pt);
             setPinText('');
@@ -265,6 +317,17 @@ export default function MarkupStudioScreen() {
             return;
           }
 
+          if (draggingTextIdRef.current) {
+            const dragId = draggingTextIdRef.current;
+            setDoc((prev) => ({
+              ...prev,
+              texts: (prev.texts ?? []).map((t) =>
+                t.id === dragId ? { ...t, x: pt.x, y: pt.y } : t
+              ),
+            }));
+            return;
+          }
+
           if (!draftStrokeRef.current) return;
           const current = draftStrokeRef.current;
           const updated: MarkupStroke =
@@ -275,9 +338,10 @@ export default function MarkupStudioScreen() {
           setDraftStroke(updated);
         },
         onPanResponderRelease: () => {
-          if (draggingPinIdRef.current) {
+          if (draggingPinIdRef.current || draggingTextIdRef.current) {
             const snapshot = dragSnapshotRef.current;
             draggingPinIdRef.current = null;
+            draggingTextIdRef.current = null;
             dragSnapshotRef.current = null;
             if (snapshot) {
               setUndoStack((u) => [...u, snapshot]);
@@ -363,6 +427,10 @@ export default function MarkupStudioScreen() {
       mediaJson: packed.mediaJson,
       audioUri,
       audioDurationSec,
+      isFavorite,
+      vibeTag,
+      latitude,
+      longitude,
     });
   };
 
@@ -394,9 +462,11 @@ export default function MarkupStudioScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: palette.bg }]}>
+      <LiquidBackdrop />
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 16}
       >
         <View
           style={[
@@ -405,43 +475,41 @@ export default function MarkupStudioScreen() {
             { paddingHorizontal: horizontalPadding },
           ]}
         >
-          <Pressable
-            onPress={() => router.back()}
-            style={[styles.pillBtn, { backgroundColor: palette.tile }]}
-          >
-            <Text style={[styles.pillBtnText, { color: palette.ink }]}>← Back</Text>
+          <Pressable onPress={() => router.back()}>
+            <GlassSurface borderRadius={999} style={styles.pillBtn}>
+              <Text style={[styles.pillBtnText, { color: palette.ink }]}>← Back</Text>
+            </GlassSurface>
           </Pressable>
 
           <View style={styles.topActions}>
-            <Pressable
-              onPress={handleUndo}
-              style={[styles.pillBtn, { backgroundColor: palette.tile }]}
-            >
-              <Text style={[styles.pillBtnText, { color: palette.ink }]}>
-                {isCompactPhone ? '↩' : '↩'}
-              </Text>
+            <Pressable onPress={handleUndo}>
+              <GlassSurface borderRadius={999} style={styles.pillBtn}>
+                <Text style={[styles.pillBtnText, { color: palette.ink }]}>
+                  {isCompactPhone ? '↩' : '↩'}
+                </Text>
+              </GlassSurface>
             </Pressable>
             <Pressable
               onPress={handleRedo}
               disabled={redoStack.length === 0}
-              style={[
-                styles.pillBtn,
-                { backgroundColor: palette.tile, opacity: redoStack.length === 0 ? 0.45 : 1 },
-              ]}
+              style={{ opacity: redoStack.length === 0 ? 0.45 : 1 }}
             >
-              <Text style={[styles.pillBtnText, { color: palette.ink }]}>↪</Text>
+              <GlassSurface borderRadius={999} style={styles.pillBtn}>
+                <Text style={[styles.pillBtnText, { color: palette.ink }]}>↪</Text>
+              </GlassSurface>
             </Pressable>
-            <Pressable
-              onPress={handleClearMarkups}
-              style={[styles.pillBtn, { backgroundColor: palette.tile }]}
-            >
-              <Text style={[styles.pillBtnText, { color: palette.danger }]}>Clear</Text>
+            <Pressable onPress={handleClearMarkups}>
+              <GlassSurface borderRadius={999} style={styles.pillBtn}>
+                <Text style={[styles.pillBtnText, { color: palette.danger }]}>Clear</Text>
+              </GlassSurface>
             </Pressable>
-            <Pressable
-              onPress={handleDelete}
-              style={[styles.pillBtn, { backgroundColor: palette.dangerSoft }]}
-            >
-              <Text style={[styles.pillBtnText, { color: palette.danger }]}>🗑️</Text>
+            <Pressable onPress={handleDelete}>
+              <GlassSurface
+                borderRadius={999}
+                style={[styles.pillBtn, { backgroundColor: palette.dangerSoft, borderColor: palette.danger }]}
+              >
+                <Text style={[styles.pillBtnText, { color: palette.danger }]}>🗑️</Text>
+              </GlassSurface>
             </Pressable>
             <Pressable
               onPress={handleSave}
@@ -485,16 +553,37 @@ export default function MarkupStudioScreen() {
               height={canvasSize.height}
               draftStroke={draftStroke}
               selectedPinId={selectedPinId}
-              onSelectPin={(pid) => setSelectedPinId(pid)}
+              onSelectPin={(pid) => {
+                setSelectedPinId(pid);
+                setSelectedTextId(null);
+              }}
+              selectedTextId={selectedTextId}
+              onSelectText={(tid) => {
+                setSelectedTextId(tid);
+                setSelectedPinId(null);
+              }}
             />
 
-            {selectedPinId ? (
+            {selectedPinId || selectedTextId ? (
               <View style={styles.pinBar}>
-                <Text style={styles.pinBarHint}>Drag pin or:</Text>
+                <Text style={styles.pinBarHint}>
+                  {selectedTextId ? 'Drag text or:' : 'Drag pin or:'}
+                </Text>
                 <Pressable
                   onPress={() => {
+                    if (selectedTextId) {
+                      const target = (doc.texts ?? []).find((t) => t.id === selectedTextId);
+                      if (!target) return;
+                      setModalKind('text');
+                      setEditingPinId(target.id);
+                      setPinText(target.text);
+                      setTextSize(target.size);
+                      setPinModalOpen(true);
+                      return;
+                    }
                     const target = doc.pins.find((p) => p.id === selectedPinId);
                     if (!target) return;
+                    setModalKind('pin');
                     setEditingPinId(target.id);
                     setPinText(target.text);
                     setPinModalOpen(true);
@@ -507,6 +596,15 @@ export default function MarkupStudioScreen() {
                 </Pressable>
                 <Pressable
                   onPress={() => {
+                    if (selectedTextId) {
+                      const delId = selectedTextId;
+                      setSelectedTextId(null);
+                      commitDoc((prev) => ({
+                        ...prev,
+                        texts: (prev.texts ?? []).filter((t) => t.id !== delId),
+                      }));
+                      return;
+                    }
                     const delId = selectedPinId;
                     setSelectedPinId(null);
                     commitDoc((prev) => ({
@@ -520,51 +618,83 @@ export default function MarkupStudioScreen() {
                 </Pressable>
               </View>
             ) : null}
+          </View>
 
-            {/* Floating Markup Toolbar */}
-            <View style={styles.toolbar}>
-              <View style={styles.toolRow}>
-                {TOOLS.map((t) => {
-                  const active = tool === t.id;
-                  return (
-                    <Pressable
-                      key={t.id}
-                      onPress={() => setTool(t.id)}
+          {/* Docked Markup Toolbar BELOW Photo (100% Uncovered Image) */}
+          <GlassSurface variant="card" borderRadius={16} style={styles.dockedToolbar}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.toolRow}
+            >
+              {TOOLS.map((t) => {
+                const active = tool === t.id;
+                return (
+                  <Pressable
+                    key={t.id}
+                    onPress={() => setTool(t.id)}
+                    style={[
+                      styles.toolBtnDocked,
+                      {
+                        backgroundColor: active ? palette.accent : palette.tile,
+                      },
+                    ]}
+                  >
+                    <Text
                       style={[
-                        styles.toolBtn,
-                        active && { backgroundColor: palette.accent },
+                        styles.toolTextDocked,
+                        { color: active ? palette.accentInk : palette.ink },
+                      ]}
+                    >
+                      {t.icon} {t.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            <View style={styles.colorRowDocked}>
+              {MARKUP_COLORS.map((c) => (
+                <Pressable
+                  key={c}
+                  onPress={() => setColor(c)}
+                  style={[
+                    styles.swatch,
+                    {
+                      backgroundColor: c,
+                      borderWidth: color === c ? 2.5 : 1,
+                      borderColor: color === c ? palette.accent : palette.border,
+                    },
+                  ]}
+                />
+              ))}
+              {tool === 'text' ? (
+                <View style={styles.sizeRow}>
+                  {(['sm', 'md', 'lg'] as MarkupTextSize[]).map((sz) => (
+                    <Pressable
+                      key={sz}
+                      onPress={() => setTextSize(sz)}
+                      style={[
+                        styles.sizeChip,
+                        {
+                          backgroundColor: textSize === sz ? palette.accent : palette.tile,
+                        },
                       ]}
                     >
                       <Text
-                        style={[
-                          styles.toolText,
-                          { color: active ? palette.accentInk : '#FFFFFF' },
-                        ]}
+                        style={{
+                          fontSize: 10,
+                          fontWeight: '800',
+                          color: textSize === sz ? palette.accentInk : palette.ink,
+                        }}
                       >
-                        {t.icon}
+                        {sz.toUpperCase()}
                       </Text>
                     </Pressable>
-                  );
-                })}
-              </View>
-              <View style={styles.colorRow}>
-                {MARKUP_COLORS.map((c) => (
-                  <Pressable
-                    key={c}
-                    onPress={() => setColor(c)}
-                    style={[
-                      styles.swatch,
-                      {
-                        backgroundColor: c,
-                        borderWidth: color === c ? 2.5 : 0,
-                        borderColor: '#FFFFFF',
-                      },
-                    ]}
-                  />
-                ))}
-              </View>
+                  ))}
+                </View>
+              ) : null}
             </View>
-          </View>
+          </GlassSurface>
 
           {/* Multi-Photo Filmstrip */}
           <View style={styles.filmstripSection}>
@@ -630,30 +760,21 @@ export default function MarkupStudioScreen() {
 
           {/* Details & Shortcuts Panel */}
           <View style={styles.details}>
-            <Pressable
-              onPress={() => setTripModalOpen(true)}
-              style={[
-                styles.tripLinkRow,
-                { backgroundColor: palette.card, borderColor: palette.border },
-              ]}
-            >
-              <Text style={[styles.tripLinkLabel, { color: palette.sub }]}>
-                Tag to Trip
-              </Text>
-              <Text
-                style={[styles.tripLinkVal, { color: palette.accent }]}
-                numberOfLines={1}
-              >
-                {linkedTrip ? `${linkedTrip.emoji} ${linkedTrip.title} ▾` : 'Everyday (None) ▾'}
-              </Text>
+            <Pressable onPress={() => setTripModalOpen(true)}>
+              <GlassSurface variant="card" borderRadius={14} style={styles.tripLinkRow}>
+                <Text style={[styles.tripLinkLabel, { color: palette.sub }]}>
+                  Tag to Trip
+                </Text>
+                <Text
+                  style={[styles.tripLinkVal, { color: palette.accent }]}
+                  numberOfLines={1}
+                >
+                  {linkedTrip ? `${linkedTrip.emoji} ${linkedTrip.title} ▾` : 'No Trip Linked ▾'}
+                </Text>
+              </GlassSurface>
             </Pressable>
 
-            <View
-              style={[
-                styles.inputWithMic,
-                { backgroundColor: palette.card, borderColor: palette.border },
-              ]}
-            >
+            <GlassSurface variant="card" borderRadius={14} style={styles.inputWithMic}>
               <TextInput
                 value={title}
                 onChangeText={setTitle}
@@ -673,18 +794,13 @@ export default function MarkupStudioScreen() {
                       }),
                   })
                 }
-                style={[styles.micBadge, { backgroundColor: palette.tile }]}
+                style={[styles.micBadge, { backgroundColor: useGlass ? palette.glassStrong : palette.tile }]}
               >
                 <Text style={styles.micGlyph}>🎙️</Text>
               </Pressable>
-            </View>
+            </GlassSurface>
 
-            <View
-              style={[
-                styles.commentCard,
-                { backgroundColor: palette.card, borderColor: palette.border },
-              ]}
-            >
+            <GlassSurface variant="card" borderRadius={14} style={styles.commentCard}>
               <View style={styles.commentHead}>
                 <Text style={[styles.commentHeadLabel, { color: palette.sub }]}>
                   Notes / Comments (Type or Speak)
@@ -719,7 +835,7 @@ export default function MarkupStudioScreen() {
                 multiline
                 style={[styles.commentInput, { color: palette.ink }]}
               />
-            </View>
+            </GlassSurface>
 
             <VoiceNoteRecorderCard
               audioUri={audioUri}
@@ -737,16 +853,112 @@ export default function MarkupStudioScreen() {
               }
             />
 
-            <TextInput
-              value={locationLabel}
-              onChangeText={setLocationLabel}
-              placeholder="📍 Location (optional, e.g. Indiranagar)"
-              placeholderTextColor={palette.muted}
-              style={[
-                styles.input,
-                { backgroundColor: palette.card, color: palette.ink, borderColor: palette.border },
-              ]}
-            />
+            {/* Auto-GPS Location (Shows manual input only if denied or requested) */}
+            <GlassSurface variant="card" borderRadius={14} style={styles.gpsBar}>
+              <Text style={[styles.gpsText, { color: palette.ink }]} numberOfLines={1}>
+                📍{' '}
+                {locatingGps
+                  ? 'Detecting location...'
+                  : locationLabel
+                  ? locationLabel
+                  : 'Location unavailable'}
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                <Pressable
+                  onPress={async () => {
+                    setLocatingGps(true);
+                    const loc = await detectCurrentLocation();
+                    setLocatingGps(false);
+                    if (loc.granted) {
+                      setLatitude(loc.latitude);
+                      setLongitude(loc.longitude);
+                      if (loc.label) setLocationLabel(loc.label);
+                      setLocationManualMode(false);
+                    } else {
+                      setLocationManualMode(true);
+                    }
+                  }}
+                  style={[styles.gpsBtn, { backgroundColor: palette.accentSoft }]}
+                >
+                  <Text style={[styles.gpsBtnText, { color: palette.accent }]}>
+                    GPS
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setLocationManualMode((m) => !m)}
+                  style={[styles.gpsBtn, { backgroundColor: useGlass ? palette.glassStrong : palette.tile }]}
+                >
+                  <Text style={[styles.gpsBtnText, { color: palette.sub }]}>
+                    {locationManualMode ? 'Done' : 'Edit'}
+                  </Text>
+                </Pressable>
+              </View>
+            </GlassSurface>
+
+            {locationManualMode ? (
+              <TextInput
+                value={locationLabel}
+                onChangeText={setLocationLabel}
+                placeholder="📍 Enter location manually (e.g. Indiranagar)"
+                placeholderTextColor={palette.muted}
+                style={[
+                  styles.input,
+                  { backgroundColor: palette.card, color: palette.ink, borderColor: palette.border },
+                ]}
+              />
+            ) : null}
+
+            {/* Favorite + Vibe Tags */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.vibePickerRow}
+            >
+              <Pressable
+                onPress={() => setIsFavorite((f) => !f)}
+                style={[
+                  styles.vibePickerChip,
+                  {
+                    backgroundColor: isFavorite ? palette.warmSoft : palette.card,
+                    borderColor: isFavorite ? palette.warm : palette.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.vibePickerText,
+                    { color: isFavorite ? palette.warm : palette.ink },
+                  ]}
+                >
+                  {isFavorite ? '★ Favorite' : '☆ Favorite'}
+                </Text>
+              </Pressable>
+              {VIBE_TAGS.map((v) => {
+                const active = vibeTag === v.id;
+                return (
+                  <Pressable
+                    key={v.id}
+                    onPress={() => setVibeTag((prev) => (prev === v.id ? null : v.id))}
+                    style={[
+                      styles.vibePickerChip,
+                      {
+                        backgroundColor: active ? palette.accentSoft : palette.card,
+                        borderColor: active ? palette.accent : palette.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.vibePickerText,
+                        { color: active ? palette.accent : palette.sub },
+                      ]}
+                    >
+                      {v.emoji} {v.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
 
             <View style={styles.shortcutRow}>
               <Pressable
@@ -757,14 +969,13 @@ export default function MarkupStudioScreen() {
                     params: { targetType: 'scrapbook', targetId: id },
                   });
                 }}
-                style={[
-                  styles.shortcutBtn,
-                  { backgroundColor: palette.card, borderColor: palette.border },
-                ]}
+                style={{ flex: 1 }}
               >
-                <Text style={[styles.shortcutText, { color: palette.warm }]} numberOfLines={1}>
-                  ⏰ Remind Me
-                </Text>
+                <GlassSurface variant="card" borderRadius={14} style={styles.shortcutBtn}>
+                  <Text style={[styles.shortcutText, { color: palette.warm }]} numberOfLines={1}>
+                    ⏰ Remind Me
+                  </Text>
+                </GlassSurface>
               </Pressable>
 
               <Pressable
@@ -775,14 +986,13 @@ export default function MarkupStudioScreen() {
                     params: { entryId: id, photoIdx: String(activePhotoIdx) },
                   });
                 }}
-                style={[
-                  styles.shortcutBtn,
-                  { backgroundColor: palette.card, borderColor: palette.border },
-                ]}
+                style={{ flex: 1 }}
               >
-                <Text style={[styles.shortcutText, { color: palette.accent }]} numberOfLines={1}>
-                  📤 Share Postcard
-                </Text>
+                <GlassSurface variant="card" borderRadius={14} style={styles.shortcutBtn}>
+                  <Text style={[styles.shortcutText, { color: palette.accent }]} numberOfLines={1}>
+                    📤 Share Postcard
+                  </Text>
+                </GlassSurface>
               </Pressable>
             </View>
           </View>
@@ -796,18 +1006,25 @@ export default function MarkupStudioScreen() {
         animationType="fade"
         onRequestClose={() => setPinModalOpen(false)}
       >
-        <Pressable style={styles.modalBackdrop} onPress={() => setPinModalOpen(false)}>
+        <KeyboardAvoidingView style={styles.modalBackdrop} behavior="padding">
+          <Pressable style={styles.modalBackdrop} onPress={() => setPinModalOpen(false)}>
           <Pressable
             style={[styles.modalCard, { backgroundColor: palette.card, borderColor: palette.border }]}
             onPress={(e) => e.stopPropagation()}
           >
             <Text style={[styles.modalTitle, { color: palette.ink }]}>
-              {editingPinId ? 'Edit Text Pin 📌' : 'Add Text Pin 📌'}
+              {modalKind === 'text'
+                ? editingPinId
+                  ? 'Edit Photo Text 🔤'
+                  : 'Add Text on Photo 🔤'
+                : editingPinId
+                ? 'Edit Text Pin 📌'
+                : 'Add Text Pin 📌'}
             </Text>
             <TextInput
               value={pinText}
               onChangeText={setPinText}
-              placeholder="e.g. Best espresso!"
+              placeholder={modalKind === 'text' ? 'e.g. Manali 2026 ✨' : 'e.g. Best espresso!'}
               placeholderTextColor={palette.muted}
               autoFocus
               style={[
@@ -818,7 +1035,36 @@ export default function MarkupStudioScreen() {
             <Pressable
               onPress={() => {
                 if (pinText.trim()) {
-                  if (editingPinId) {
+                  if (modalKind === 'text') {
+                    if (editingPinId) {
+                      const targetId = editingPinId;
+                      commitDoc((prev) => ({
+                        ...prev,
+                        texts: (prev.texts ?? []).map((t) =>
+                          t.id === targetId
+                            ? { ...t, text: pinText.trim(), color, size: textSize }
+                            : t
+                        ),
+                      }));
+                    } else {
+                      const newId = createId('txt');
+                      commitDoc((prev) => ({
+                        ...prev,
+                        texts: [
+                          ...(prev.texts ?? []),
+                          {
+                            id: newId,
+                            text: pinText.trim(),
+                            x: pendingPinCoords.x,
+                            y: pendingPinCoords.y,
+                            color,
+                            size: textSize,
+                          },
+                        ],
+                      }));
+                      setSelectedTextId(newId);
+                    }
+                  } else if (editingPinId) {
                     const targetId = editingPinId;
                     commitDoc((prev) => ({
                       ...prev,
@@ -850,11 +1096,18 @@ export default function MarkupStudioScreen() {
               style={[styles.modalBtn, { backgroundColor: palette.accent }]}
             >
               <Text style={[styles.modalBtnText, { color: palette.accentInk }]}>
-                {editingPinId ? 'Save Pin' : 'Drop Pin'}
+                {modalKind === 'text'
+                  ? editingPinId
+                    ? 'Save Text'
+                    : 'Place Text'
+                  : editingPinId
+                  ? 'Save Pin'
+                  : 'Drop Pin'}
               </Text>
             </Pressable>
           </Pressable>
         </Pressable>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Link Trip Modal */}
@@ -923,12 +1176,12 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   topActions: { flexDirection: 'row', gap: 6 },
-  pillBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: RADII.pill },
-  pillBtnText: { fontSize: 12, fontWeight: '800' },
+  pillBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12 },
+  pillBtnText: { fontSize: 12, fontWeight: '700' },
   scrollBody: { flexGrow: 1, paddingBottom: 14, gap: 10 },
   canvasWrap: {
     flex: 1,
-    borderRadius: RADII.card,
+    borderRadius: 18,
     overflow: 'hidden',
     backgroundColor: '#141413',
   },
@@ -1080,4 +1333,38 @@ const styles = StyleSheet.create({
   dictateChip: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: RADII.pill },
   dictateText: { fontSize: 11, fontWeight: '800' },
   commentInput: { fontSize: 13, fontWeight: '600', minHeight: 42, padding: 0 },
+  vibePickerRow: { gap: 8, paddingVertical: 2 },
+  vibePickerChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+  },
+  vibePickerText: { fontSize: 11.5, fontWeight: '800' },
+  dockedToolbar: {
+    marginHorizontal: 14,
+    marginTop: 8,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 8,
+    gap: 8,
+  },
+  toolBtnDocked: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10 },
+  toolTextDocked: { fontSize: 11.5, fontWeight: '800' },
+  colorRowDocked: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 2 },
+  sizeRow: { flexDirection: 'row', gap: 4, marginLeft: 'auto' },
+  sizeChip: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
+  gpsBar: {
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  gpsText: { flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: '700' },
+  gpsBtn: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: RADII.pill },
+  gpsBtnText: { fontSize: 11, fontWeight: '800' },
 });

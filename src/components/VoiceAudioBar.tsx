@@ -7,27 +7,40 @@ import {
   useAudioRecorder,
   useAudioRecorderState,
 } from 'expo-audio';
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { GlassSurface } from '@/components/GlassSurface';
 import { formatAudioDuration } from '@/domain/scrapbookMedia';
-import { persistRecordedAudioUri } from '@/services/media';
+import { normalizeNativeFileUri, persistRecordedAudioUri } from '@/services/media';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { RADII } from '@/theme/tokens';
 
-/** Compact tap-to-play/pause pill rendered inside Masonry, Timeline, and Film Grid cards. */
+/** Compact tap-to-play/pause pill rendered inside Masonry, Timeline, Film Grid, and Gallery cards. */
 export function VoicePlayPill({
   audioUri,
   durationSec,
   variant = 'pill',
+  onError,
 }: {
   audioUri: string;
   durationSec?: number | null;
   variant?: 'pill' | 'bar' | 'mini';
+  onError?: (message: string) => void;
 }) {
   const { palette } = useAppTheme();
-  const player = useAudioPlayer(audioUri);
+  const playableUri = normalizeNativeFileUri(audioUri);
+  const player = useAudioPlayer(playableUri);
   const status = useAudioPlayerStatus(player);
+
+  useEffect(() => {
+    if (!playableUri) return;
+    try {
+      player.replace(playableUri);
+    } catch {
+      // Ignore if initial source matches
+    }
+  }, [playableUri, player]);
 
   const toggle = async () => {
     try {
@@ -35,6 +48,10 @@ export function VoicePlayPill({
         player.pause();
         return;
       }
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+      });
       if (
         status.didJustFinish ||
         (status.duration > 0 && status.currentTime >= status.duration - 0.15)
@@ -42,14 +59,16 @@ export function VoicePlayPill({
         await player.seekTo(0);
       }
       player.play();
-    } catch {
-      // Ignore browser autoplay / transient decode errors
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : 'Unable to play this voice note.');
     }
   };
 
   const displaySec = status.playing
     ? Math.floor(status.currentTime)
     : durationSec ?? (status.duration > 0 ? Math.round(status.duration) : 0);
+  const progressPct =
+    status.duration > 0 ? Math.min(100, Math.round((status.currentTime / status.duration) * 100)) : 0;
 
   if (variant === 'mini') {
     return (
@@ -91,9 +110,19 @@ export function VoicePlayPill({
         >
           <Text style={styles.barPlayGlyph}>{status.playing ? '❚❚' : '▶'}</Text>
         </View>
-        <Text style={[styles.barWave, { color: palette.ink }]} numberOfLines={1}>
-          {status.playing ? '🔊 Playing Voice Note...' : '▂▄▆▃▇▅ Voice Note'}
-        </Text>
+        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+          <Text style={[styles.barWave, { color: palette.ink }]} numberOfLines={1}>
+            {status.playing ? '🔊 Playing Voice Story...' : '▂▄▆▃▇▅ Voice Story • Tap to play'}
+          </Text>
+          <View style={[styles.progressTrack, { backgroundColor: palette.border }]}>
+            <View
+              style={[
+                styles.progressFill,
+                { backgroundColor: palette.accent, width: `${progressPct}%` },
+              ]}
+            />
+          </View>
+        </View>
         <Text style={[styles.barDur, { color: palette.sub }]}>
           {formatAudioDuration(displaySec)}
         </Text>
@@ -160,7 +189,7 @@ export function VoiceNoteRecorderCard({
     try {
       const elapsedSec = Math.max(1, Math.round(recState.durationMillis / 1000));
       await recorder.stop();
-      await setAudioModeAsync({ allowsRecording: false });
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
       const rawUri = recorder.uri;
       if (!rawUri) {
         onError('No audio captured. Please try recording again.');
@@ -202,14 +231,14 @@ export function VoiceNoteRecorderCard({
 
   if (audioUri) {
     return (
-      <View
-        style={[
-          styles.recCard,
-          { backgroundColor: palette.card, borderColor: palette.border },
-        ]}
-      >
+      <GlassSurface variant="card" borderRadius={16} style={styles.recCard}>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <VoicePlayPill audioUri={audioUri} durationSec={durationSec} variant="bar" />
+          <VoicePlayPill
+            audioUri={audioUri}
+            durationSec={durationSec}
+            variant="bar"
+            onError={onError}
+          />
         </View>
         <Pressable
           onPress={startRecording}
@@ -223,17 +252,12 @@ export function VoiceNoteRecorderCard({
         >
           <Text style={[styles.smallChipText, { color: palette.danger }]}>✕</Text>
         </Pressable>
-      </View>
+      </GlassSurface>
     );
   }
 
   return (
-    <View
-      style={[
-        styles.recCard,
-        { backgroundColor: palette.card, borderColor: palette.border },
-      ]}
-    >
+    <GlassSurface variant="card" borderRadius={16} style={styles.recCard}>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={[styles.recTitle, { color: palette.ink }]}>
           🎤 Add Voice Note (Optional)
@@ -248,7 +272,7 @@ export function VoiceNoteRecorderCard({
       >
         <Text style={[styles.recActionAccent, { color: palette.accent }]}>● Record</Text>
       </Pressable>
-    </View>
+    </GlassSurface>
   );
 }
 
@@ -283,7 +307,9 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   barPlayGlyph: { color: '#FFFFFF', fontSize: 10, fontWeight: '900' },
-  barWave: { flex: 1, minWidth: 0, fontSize: 11, fontWeight: '700' },
+  barWave: { fontSize: 11, fontWeight: '700' },
+  progressTrack: { height: 4, borderRadius: 999, overflow: 'hidden', width: '100%' },
+  progressFill: { height: '100%', borderRadius: 999 },
   barDur: { fontSize: 11, fontWeight: '800', fontVariant: ['tabular-nums'] },
   recCard: {
     borderRadius: RADII.tile,

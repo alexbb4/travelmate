@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 
 import { MarkupOverlay } from '@/components/MarkupCanvas';
 import { VoicePlayPill } from '@/components/VoiceAudioBar';
 import type { ReminderRecord, ScrapbookEntry, Trip } from '@/db/repository';
 import { parseMarkupDocument, type MarkupDocument } from '@/domain/markup';
 import { parseScrapbookMediaList } from '@/domain/scrapbookMedia';
+import { VIBE_TAGS } from '@/domain/tripInsights';
 import {
   distributeMasonryColumns,
   getDateGroupMeta,
@@ -31,6 +33,69 @@ const TAPE_COLORS = [
   'rgba(251, 113, 133, 0.72)',
 ];
 
+const SCENIC_GRADIENTS = [
+  { skyTop: '#F59E0B', skyBottom: '#F43F5E', hillBack: '#7C2D12', hillFront: '#451A03', sun: '#FEF08A' },
+  { skyTop: '#0EA5E9', skyBottom: '#34D399', hillBack: '#065F46', hillFront: '#064E3B', sun: '#E0F2FE' },
+  { skyTop: '#6366F1', skyBottom: '#EC4899', hillBack: '#312E81', hillFront: '#1E1B4B', sun: '#FDE68A' },
+  { skyTop: '#0284C7', skyBottom: '#F59E0B', hillBack: '#0F766E', hillFront: '#134E4A', sun: '#FEF3C7' },
+];
+
+function ScenicFallback({ uri, borderRadius }: { uri: string; borderRadius: number }) {
+  let hash = 0;
+  for (let i = 0; i < uri.length; i++) {
+    hash = (hash * 31 + uri.charCodeAt(i)) | 0;
+  }
+  const palette = SCENIC_GRADIENTS[Math.abs(hash) % SCENIC_GRADIENTS.length];
+  const gradId = `sc_${Math.abs(hash) % 997}`;
+
+  return (
+    <View style={[StyleSheet.absoluteFill, { borderRadius, overflow: 'hidden' }]}>
+      <Svg width="100%" height="100%" viewBox="0 0 200 160" preserveAspectRatio="xMidYMid slice">
+        <Defs>
+          <LinearGradient id={gradId} x1="0" y1="0" x2="0.4" y2="1">
+            <Stop offset="0" stopColor={palette.skyTop} />
+            <Stop offset="1" stopColor={palette.skyBottom} />
+          </LinearGradient>
+        </Defs>
+        <Rect x="0" y="0" width="200" height="160" fill={`url(#${gradId})`} />
+        <Circle cx="145" cy="48" r="22" fill={palette.sun} opacity={0.85} />
+        <Path
+          d="M0 115 Q50 72 105 102 T200 92 L200 160 L0 160 Z"
+          fill={palette.hillBack}
+          opacity={0.75}
+        />
+        <Path
+          d="M0 132 Q65 96 135 122 T200 118 L200 160 L0 160 Z"
+          fill={palette.hillFront}
+        />
+      </Svg>
+    </View>
+  );
+}
+
+function SafePhotoImage({
+  uri,
+  style,
+  borderRadius = 0,
+}: {
+  uri: string;
+  style: React.ComponentProps<typeof Image>['style'];
+  borderRadius?: number;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (failed || !uri) {
+    return <ScenicFallback uri={uri || 'fallback'} borderRadius={borderRadius} />;
+  }
+  return (
+    <Image
+      source={{ uri }}
+      style={style}
+      resizeMode="cover"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 function MarkedPhoto({
   uri,
   markups,
@@ -46,13 +111,20 @@ function MarkedPhoto({
 
   return (
     <View
-      style={[styles.photoBox, { height, borderRadius }]}
+      style={[
+        styles.photoBox,
+        {
+          height,
+          borderRadius,
+          backgroundColor: '#1E293B',
+        },
+      ]}
       onLayout={(e) => {
         const { width, height: h } = e.nativeEvent.layout;
         if (width > 0 && h > 0) setSize({ width, height: h });
       }}
     >
-      <Image source={{ uri }} style={styles.photoFill} resizeMode="cover" />
+      <SafePhotoImage uri={uri} style={styles.photoFill} borderRadius={borderRadius} />
       <MarkupOverlay doc={markups} width={size.width} height={size.height} />
     </View>
   );
@@ -72,7 +144,8 @@ export function MasonryTimelineView({
   onOpenMenu,
   onQuickLinkTrip,
 }: SharedViewProps) {
-  const { palette } = useAppTheme();
+  const { palette, themeSpec } = useAppTheme();
+  const isLiquid = Boolean(themeSpec.surface.liquidGlass);
   const { masonryColumns, isTablet } = useResponsive();
   const groups = groupEntriesByDate(entries);
   const [slideIdxByEntry, setSlideIdxByEntry] = useState<Record<string, number>>({});
@@ -122,8 +195,8 @@ export function MasonryTimelineView({
             styles.polaroidCard,
             {
               backgroundColor: palette.card,
-              borderColor: palette.border,
-              transform: [{ rotate: cardTilt }],
+              borderColor: isLiquid ? palette.glassBorder : palette.border,
+              borderTopColor: isLiquid ? palette.glassHighlight : palette.border,
             },
           ]}
         >
@@ -140,7 +213,7 @@ export function MasonryTimelineView({
               uri={activePhoto.uri}
               markups={activePhoto.markups}
               height={photoHeight}
-              borderRadius={10}
+              borderRadius={12}
             />
             <View style={styles.cardOverlayTop} pointerEvents="box-none">
               <Pressable
@@ -149,7 +222,14 @@ export function MasonryTimelineView({
                   onQuickLinkTrip?.(entry);
                 }}
                 hitSlop={6}
-                style={styles.tagBadge}
+                style={[
+                  styles.tagBadge,
+                  isLiquid && {
+                    backgroundColor: 'rgba(15, 23, 42, 0.44)',
+                    borderWidth: 1,
+                    borderColor: 'rgba(255, 255, 255, 0.24)',
+                  },
+                ]}
               >
                 <Text style={styles.tagBadgeText} numberOfLines={1}>
                   {trip ? `${trip.emoji} ${trip.title} ▾` : 'Everyday ▾'}
@@ -202,6 +282,10 @@ export function MasonryTimelineView({
           <View style={styles.masonryBody}>
             <View style={styles.titleRow}>
               <Text style={[styles.cardTitle, { color: palette.ink }]} numberOfLines={1}>
+                {entry.isFavorite ? '★ ' : ''}
+                {entry.vibeTag
+                  ? `${VIBE_TAGS.find((v) => v.id === entry.vibeTag)?.emoji ?? ''} `
+                  : ''}
                 {entry.title}
               </Text>
               {reminder ? (
@@ -263,7 +347,8 @@ export function VerticalSpineView({
   onOpenMenu,
   onQuickLinkTrip,
 }: SharedViewProps) {
-  const { palette } = useAppTheme();
+  const { palette, themeSpec } = useAppTheme();
+  const isLiquid = Boolean(themeSpec.surface.liquidGlass);
   const { isCompactPhone, isTablet } = useResponsive();
   const [frontIndexMap, setFrontIndexMap] = useState<Record<string, number>>({});
 
@@ -273,6 +358,145 @@ export function VerticalSpineView({
   const singleCardH = isTablet ? 168 : isCompactPhone ? 124 : 138;
   const fanSpread = isTablet ? 76 : isCompactPhone ? 52 : 60;
 
+  const groups = groupEntriesByDate(entries);
+
+  if (isLiquid) {
+    return (
+      <View style={styles.leftTimelineWrap}>
+        <View
+          pointerEvents="none"
+          style={[styles.leftAxisLine, { backgroundColor: palette.border }]}
+        />
+
+        {groups.map((group) => (
+          <View key={group.key} style={styles.leftDaySection}>
+            <View style={styles.leftDayHeader}>
+              <View style={[styles.leftNodeDot, { backgroundColor: palette.accent }]} />
+              <Text style={[styles.leftDayDate, { color: palette.ink }]}>
+                {group.label.toUpperCase()}
+              </Text>
+              <Text style={[styles.leftDayCount, { color: palette.sub }]}>
+                • {group.items.length} {group.items.length === 1 ? 'snap' : 'snaps'}
+              </Text>
+            </View>
+
+            <View style={styles.leftCardsCol}>
+              {group.items.map((entry) => {
+                const timeStr = new Date(entry.createdAt).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                });
+                const tripTag = getTripTag(entry, tripNameMap);
+                const reminder = reminderByTarget[entry.id];
+                const mediaList = parseScrapbookMediaList(entry);
+                const count = mediaList.length;
+                const cover = mediaList[0];
+
+                return (
+                  <Pressable
+                    key={entry.id}
+                    onPress={() => onOpenEntry(entry)}
+                    onLongPress={() => onOpenMenu(entry)}
+                    style={[
+                      styles.heroTimelineCard,
+                      {
+                        height: isTablet ? 186 : 154,
+                        borderColor: palette.glassBorder,
+                      },
+                    ]}
+                  >
+                    <SafePhotoImage
+                      uri={cover.uri}
+                      style={styles.photoFill}
+                      borderRadius={16}
+                    />
+                    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+                      <Svg width="100%" height="100%" preserveAspectRatio="none">
+                        <Defs>
+                          <LinearGradient id={`tlScrim_${entry.id}`} x1="0" y1="0" x2="0" y2="1">
+                            <Stop offset="0" stopColor="#000000" stopOpacity="0.18" />
+                            <Stop offset="0.45" stopColor="#000000" stopOpacity="0.45" />
+                            <Stop offset="1" stopColor="#000000" stopOpacity="0.88" />
+                          </LinearGradient>
+                        </Defs>
+                        <Rect
+                          x="0"
+                          y="0"
+                          width="100%"
+                          height="100%"
+                          fill={`url(#tlScrim_${entry.id})`}
+                        />
+                      </Svg>
+                    </View>
+
+                    {/* Top-right Multi-Photo & Menu */}
+                    <View style={styles.heroTopRow} pointerEvents="box-none">
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        {count > 1 ? (
+                          <View style={styles.heroGlassChip}>
+                            <Text style={styles.heroChipText}>❐ {count}</Text>
+                          </View>
+                        ) : null}
+                        {entry.audioUri ? (
+                          <VoicePlayPill
+                            audioUri={entry.audioUri}
+                            durationSec={entry.audioDurationSec}
+                            variant="pill"
+                          />
+                        ) : null}
+                      </View>
+                      <Pressable
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          onOpenMenu(entry);
+                        }}
+                        hitSlop={8}
+                        style={styles.heroMenuBtn}
+                      >
+                        <Text style={styles.menuDots}>•••</Text>
+                      </Pressable>
+                    </View>
+
+                    {/* Overlay Info */}
+                    <View style={styles.heroOverlayBottom}>
+                      <Text style={styles.heroTitle} numberOfLines={1}>
+                        {entry.isFavorite ? '★ ' : ''}
+                        {entry.title}
+                      </Text>
+                      <Text style={styles.heroTime}>{timeStr}</Text>
+                      <View style={styles.heroMetaRow}>
+                        {entry.locationLabel ? (
+                          <Text style={styles.heroLocText} numberOfLines={1}>
+                            📍 {entry.locationLabel}
+                          </Text>
+                        ) : null}
+                        <Pressable
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            onQuickLinkTrip?.(entry);
+                          }}
+                          hitSlop={6}
+                          style={styles.heroGlassChip}
+                        >
+                          <Text style={styles.heroChipText} numberOfLines={1}>
+                            {tripTag} ▾
+                          </Text>
+                        </Pressable>
+                        {reminder ? (
+                          <Text style={styles.heroReminderText}>⏰</Text>
+                        ) : null}
+                      </View>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ))}
+      </View>
+    );
+  }
+
   return (
     <View style={styles.centerTimelineWrap}>
       {/* Continuous Vertical Spine Down Center */}
@@ -281,13 +505,34 @@ export function VerticalSpineView({
         style={[styles.centerAxisLine, { backgroundColor: palette.border }]}
       />
 
-      {entries.map((entry) => {
-        const meta = getDateGroupMeta(entry.createdAt);
-        const tripTag = getTripTag(entry, tripNameMap);
-        const reminder = reminderByTarget[entry.id];
-        const mediaList = parseScrapbookMediaList(entry);
-        const count = mediaList.length;
-        const chosenFront = (frontIndexMap[entry.id] ?? (count >= 3 ? 1 : 0)) % count;
+      {groups.map((group) => (
+        <View key={group.key} style={styles.dayGroupSection}>
+          {/* Single Day Header Pill Per Day */}
+          <View
+            style={[
+              styles.nodePill,
+              { backgroundColor: palette.card, borderColor: palette.border },
+            ]}
+          >
+            <View style={[styles.nodeDot, { backgroundColor: palette.accent }]} />
+            <Text style={[styles.nodeDateText, { color: palette.ink }]}>
+              {group.label}
+            </Text>
+            <Text style={[styles.nodeCountText, { color: palette.sub }]}>
+              • {group.items.length} {group.items.length === 1 ? 'snap' : 'snaps'}
+            </Text>
+          </View>
+
+          {group.items.map((entry) => {
+            const timeStr = new Date(entry.createdAt).toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            });
+            const tripTag = getTripTag(entry, tripNameMap);
+            const reminder = reminderByTarget[entry.id];
+            const mediaList = parseScrapbookMediaList(entry);
+            const count = mediaList.length;
+            const chosenFront = (frontIndexMap[entry.id] ?? (count >= 3 ? 1 : 0)) % count;
 
         const renderCollage = () => {
           if (count === 1) {
@@ -356,11 +601,7 @@ export function VerticalSpineView({
                         },
                       ]}
                     >
-                      <Image
-                        source={{ uri: p.uri }}
-                        style={styles.fanPhoto}
-                        resizeMode="cover"
-                      />
+                      <SafePhotoImage uri={p.uri} style={styles.fanPhoto} borderRadius={12} />
                     </Pressable>
                   );
                 })}
@@ -413,11 +654,7 @@ export function VerticalSpineView({
                       },
                     ]}
                   >
-                    <Image
-                      source={{ uri: p.uri }}
-                      style={styles.fanPhoto}
-                      resizeMode="cover"
-                    />
+                    <SafePhotoImage uri={p.uri} style={styles.fanPhoto} borderRadius={12} />
                     {slotIdx === 2 && extraCount > 0 ? (
                       <View style={styles.extraCornerBadge}>
                         <Text style={styles.extraCornerText}>+{extraCount}</Text>
@@ -432,22 +669,17 @@ export function VerticalSpineView({
 
         return (
           <View key={entry.id} style={styles.centerNodeBlock}>
-            {/* Center Node Dot + Date Pill */}
+            {/* Time Pill on Spine (Day Header is shown once above group) */}
             <View
               style={[
-                styles.nodePill,
-                { backgroundColor: palette.card, borderColor: palette.border },
+                styles.timeBadgePill,
+                { backgroundColor: palette.tile, borderColor: palette.border },
               ]}
             >
-              <View style={[styles.nodeDot, { backgroundColor: palette.accent }]} />
-              <Text style={[styles.nodeDateText, { color: palette.ink }]}>
-                {meta.dayNum} {meta.monthShort}
+              <Text style={[styles.timeBadgeText, { color: palette.sub }]}>
+                {timeStr}
+                {count > 1 ? ` • ❐ ${count}` : ''}
               </Text>
-              {count > 1 ? (
-                <Text style={[styles.nodeCountText, { color: palette.accent }]}>
-                  • ❐ {count}
-                </Text>
-              ) : null}
             </View>
 
             {/* Fanned Photo Collage Centered on Spine */}
@@ -464,6 +696,10 @@ export function VerticalSpineView({
             >
               <View style={styles.titleRow}>
                 <Text style={[styles.cardTitle, { color: palette.ink }]} numberOfLines={1}>
+                  {entry.isFavorite ? '★ ' : ''}
+                  {entry.vibeTag
+                    ? `${VIBE_TAGS.find((v) => v.id === entry.vibeTag)?.emoji ?? ''} `
+                    : ''}
                   {entry.title}
                 </Text>
                 <Pressable
@@ -525,122 +761,131 @@ export function VerticalSpineView({
           </View>
         );
       })}
+        </View>
+      ))}
     </View>
   );
 }
 
-/** View 3: 35mm Darkroom Film Contact Sheet */
+/** View 3: Theme-aware Vertical Memory Roll Filmstrips */
 export function MosaicGridView({
   entries,
   reminderByTarget,
   onOpenEntry,
   onOpenMenu,
 }: SharedViewProps) {
-  const { width, horizontalPadding, mosaicColumns, galleryMaxWidth } = useResponsive();
-  const sheetPad = 10;
-  const fallbackWidth = Math.min(width, galleryMaxWidth) - horizontalPadding * 2 - sheetPad * 2;
-  const [containerWidth, setContainerWidth] = useState(Math.max(220, fallbackWidth));
+  const { palette } = useAppTheme();
+  const { mosaicColumns } = useResponsive();
+  const isDark = palette.mode === 'dark';
 
-  const gap = 8;
-  const effectiveWidth =
-    containerWidth > 0 ? containerWidth : Math.max(220, fallbackWidth);
-  const tileSize = Math.floor((effectiveWidth - gap * (mosaicColumns - 1)) / mosaicColumns);
+  const columns = Array.from(
+    { length: mosaicColumns },
+    () => [] as { entry: ScrapbookEntry; seqIndex: number }[]
+  );
+  entries.forEach((entry, idx) => {
+    columns[idx % mosaicColumns].push({ entry, seqIndex: idx });
+  });
 
-  const sprocketSlots = Array.from({ length: mosaicColumns >= 4 ? 10 : 7 });
+  const stripBg = isDark ? '#111318' : '#FFFFFF';
+  const stripBorder = isDark ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.09)';
+  const sprocketBg = isDark ? '#252932' : '#0F172A';
+  const rebateText = isDark ? '#94A3B8' : '#475569';
+  const dividerColor = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.06)';
+  const sprocketHoles = [0, 1, 2, 3];
 
   return (
-    <View style={styles.filmSheet}>
-      {/* Top Sprocket Rail */}
-      <View style={styles.filmRailRow}>
-        <Text style={styles.filmLabel}>TRAVELMATE 35MM ROLL</Text>
-        <View style={styles.sprocketRow}>
-          {sprocketSlots.map((_, idx) => (
-            <View key={`top_sp_${idx}`} style={styles.sprocketHole} />
-          ))}
-        </View>
-      </View>
-
-      <View
-        style={[styles.mosaicGrid, { gap }]}
-        onLayout={(e) => {
-          const w = Math.floor(e.nativeEvent.layout.width);
-          if (w > 0 && w !== containerWidth) {
-            setContainerWidth(w);
-          }
-        }}
-      >
-        {entries.map((entry, idx) => {
-          const mediaList = parseScrapbookMediaList(entry);
-          const hasMarkup = mediaList.some(
-            (m) => m.markups.strokes.length > 0 || m.markups.pins.length > 0
-          );
-          const hasReminder = Boolean(reminderByTarget[entry.id]);
-          const meta = getDateGroupMeta(entry.createdAt);
-          const frameCode = `${String(idx + 1).padStart(2, '0')}A`;
-
-          return (
-            <View
-              key={entry.id}
-              style={{ width: tileSize, height: tileSize, position: 'relative' }}
-            >
-              {mediaList.length > 1 ? (
-                <View style={styles.filmStackShadow} />
-              ) : null}
-
-              <Pressable
-                onPress={() => onOpenEntry(entry)}
-                onLongPress={() => onOpenMenu(entry)}
-                style={[styles.filmFrame, { width: tileSize, height: tileSize }]}
-              >
-                <Image
-                  source={{ uri: entry.imageUri }}
-                  style={styles.photoFill}
-                  resizeMode="cover"
-                />
-
-                {/* Top Frame Number + Multi-Photo Badge */}
-                <View style={styles.filmTopBar}>
-                  <Text style={styles.filmFrameCode}>{frameCode}</Text>
-                  {mediaList.length > 1 ? (
-                    <View style={styles.filmMultiBadge}>
-                      <Text style={styles.filmMultiText}>❐{mediaList.length}</Text>
-                    </View>
-                  ) : null}
-                </View>
-
-                {/* Bottom Date & Icons */}
-                <View style={styles.mosaicOverlay}>
-                  <Text style={styles.mosaicDate} numberOfLines={1}>
-                    {meta.dayNum} {meta.monthShort}
-                  </Text>
-                  <View style={styles.mosaicIcons}>
-                    {entry.audioUri ? (
-                      <VoicePlayPill
-                        audioUri={entry.audioUri}
-                        durationSec={entry.audioDurationSec}
-                        variant="mini"
-                      />
-                    ) : null}
-                    {hasMarkup ? <Text style={styles.mosaicMiniIcon}>✏️</Text> : null}
-                    {hasReminder ? <Text style={styles.mosaicMiniIcon}>⏰</Text> : null}
-                  </View>
-                </View>
-              </Pressable>
-            </View>
-          );
-        })}
-      </View>
-
-      {/* Bottom Sprocket Rail */}
-      <View style={styles.filmRailRow}>
-        <View style={styles.sprocketRow}>
-          {sprocketSlots.map((_, idx) => (
-            <View key={`bot_sp_${idx}`} style={styles.sprocketHole} />
-          ))}
-        </View>
-        <Text style={styles.filmMeta}>
-          {entries.length} {entries.length === 1 ? 'FRAME' : 'FRAMES'}
+    <View style={styles.rollContainer}>
+      <View style={styles.rollHeaderRow}>
+        <Text style={[styles.filmLabel, { color: palette.muted }]}>
+          MEMORY ROLL • {entries.length} {entries.length === 1 ? 'FRAME' : 'FRAMES'}
         </Text>
+      </View>
+
+      <View style={styles.rollColumns}>
+        {columns.map((colItems, colIdx) => (
+          <View
+            key={`roll_col_${colIdx}`}
+            style={[
+              styles.filmStripColumn,
+              {
+                backgroundColor: stripBg,
+                borderColor: stripBorder,
+              },
+            ]}
+          >
+            {colItems.map(({ entry, seqIndex }, itemIdx) => {
+              const mediaList = parseScrapbookMediaList(entry);
+              const hasMarkup = mediaList.some(
+                (m) => m.markups.strokes.length > 0 || m.markups.pins.length > 0
+              );
+              const hasReminder = Boolean(reminderByTarget[entry.id]);
+              const meta = getDateGroupMeta(entry.createdAt);
+              const frameCode = `${String(seqIndex + 1).padStart(2, '0')}A`;
+
+              return (
+                <Pressable
+                  key={entry.id}
+                  onPress={() => onOpenEntry(entry)}
+                  onLongPress={() => onOpenMenu(entry)}
+                  style={[
+                    styles.rollCell,
+                    itemIdx > 0 && { borderTopWidth: 1, borderTopColor: dividerColor },
+                  ]}
+                >
+                  {/* Photo row flanked by left & right vertical sprocket rails */}
+                  <View style={styles.rollFrameRow}>
+                    <View style={styles.sprocketRail}>
+                      {sprocketHoles.map((h) => (
+                        <View
+                          key={`l_${entry.id}_${h}`}
+                          style={[styles.sprocketHoleVert, { backgroundColor: sprocketBg }]}
+                        />
+                      ))}
+                    </View>
+
+                    <View style={styles.rollPhotoWrap}>
+                      <SafePhotoImage uri={entry.imageUri} style={styles.photoFill} borderRadius={4} />
+                      {mediaList.length > 1 ? (
+                        <View style={styles.filmMultiBadge}>
+                          <Text style={styles.filmMultiText}>❐{mediaList.length}</Text>
+                        </View>
+                      ) : null}
+                      {entry.audioUri ? (
+                        <View style={styles.rollAudioBadge}>
+                          <VoicePlayPill
+                            audioUri={entry.audioUri}
+                            durationSec={entry.audioDurationSec}
+                            variant="mini"
+                          />
+                        </View>
+                      ) : null}
+                    </View>
+
+                    <View style={styles.sprocketRail}>
+                      {sprocketHoles.map((h) => (
+                        <View
+                          key={`r_${entry.id}_${h}`}
+                          style={[styles.sprocketHoleVert, { backgroundColor: sprocketBg }]}
+                        />
+                      ))}
+                    </View>
+                  </View>
+
+                  {/* Slim film rebate divider showing frame code, date & status icons */}
+                  <View style={styles.rollMetaBar}>
+                    <Text style={[styles.rollFrameCode, { color: rebateText }]} numberOfLines={1}>
+                      {frameCode} • {meta.dayNum} {meta.monthShort}
+                    </Text>
+                    <View style={styles.mosaicIcons}>
+                      {hasMarkup ? <Text style={styles.mosaicMiniIcon}>✏️</Text> : null}
+                      {hasReminder ? <Text style={styles.mosaicMiniIcon}>⏰</Text> : null}
+                    </View>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        ))}
       </View>
     </View>
   );
@@ -854,100 +1099,217 @@ const styles = StyleSheet.create({
   },
   reminderBadge: { fontSize: 11, fontWeight: '800' },
 
-  // View 3: 35mm Film Contact Sheet
-  filmSheet: {
-    backgroundColor: '#09090B',
-    borderRadius: 18,
-    padding: 10,
-    gap: 10,
-    borderWidth: 1,
-    borderColor: '#27272A',
+  // View 2 (Clean Glass Redesign): Left Spine + Photo-Hero Cards
+  leftTimelineWrap: {
+    position: 'relative',
+    paddingVertical: 4,
+    gap: 18,
   },
-  filmRailRow: {
+  leftAxisLine: {
+    position: 'absolute',
+    left: 6,
+    top: 8,
+    bottom: 8,
+    width: 1.5,
+  },
+  leftDaySection: {
+    gap: 10,
+  },
+  leftDayHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  leftNodeDot: {
+    width: 13,
+    height: 13,
+    borderRadius: 6.5,
+    borderWidth: 2,
+    borderColor: 'rgba(255,255,255,0.25)',
+  },
+  leftDayDate: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+  },
+  leftDayCount: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  leftCardsCol: {
+    marginLeft: 22,
+    gap: 12,
+  },
+  heroTimelineCard: {
+    width: '100%',
+    borderRadius: 16,
+    borderWidth: 1,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  heroTopRow: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    right: 10,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  heroMenuBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(0,0,0,0.48)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroOverlayBottom: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    bottom: 10,
+    gap: 3,
+  },
+  heroTitle: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
+  heroTime: {
+    color: 'rgba(255,255,255,0.76)',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  heroMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 8,
+    marginTop: 3,
+  },
+  heroLocText: {
+    color: 'rgba(255,255,255,0.88)',
+    fontSize: 11,
+    fontWeight: '600',
+    maxWidth: 160,
+  },
+  heroGlassChip: {
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.24)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADII.pill,
+  },
+  heroChipText: {
+    color: '#FFFFFF',
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  heroReminderText: {
+    fontSize: 12,
+  },
+
+  // View 3: Theme-Aware Vertical Memory Roll Filmstrips
+  rollContainer: {
+    gap: 8,
+  },
+  rollHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: 2,
   },
   filmLabel: {
-    color: '#FBBF24',
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 0.9,
-  },
-  filmMeta: {
-    color: '#A1A1AA',
     fontSize: 10,
     fontWeight: '800',
-    letterSpacing: 0.7,
+    letterSpacing: 0.9,
   },
-  sprocketRow: { flexDirection: 'row', gap: 6 },
-  sprocketHole: {
-    width: 12,
-    height: 7,
-    borderRadius: 2,
-    backgroundColor: '#27272A',
-  },
-  mosaicGrid: {
+  rollColumns: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    gap: 7,
+    alignItems: 'flex-start',
   },
-  filmStackShadow: {
-    position: 'absolute',
-    top: 2,
-    left: 2,
-    right: -2,
-    bottom: -2,
+  filmStripColumn: {
+    flex: 1,
+    minWidth: 0,
     borderRadius: 10,
-    backgroundColor: '#3F3F46',
-    transform: [{ rotate: '3deg' }],
-  },
-  filmFrame: {
-    borderRadius: 10,
-    borderWidth: 1.5,
-    borderColor: '#3F3F46',
+    borderWidth: 1,
     overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  rollCell: {
+    paddingTop: 5,
+    paddingBottom: 4,
+  },
+  rollFrameRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+  },
+  sprocketRail: {
+    width: 11,
+    justifyContent: 'space-evenly',
+    alignItems: 'center',
+    paddingVertical: 3,
+  },
+  sprocketHoleVert: {
+    width: 5,
+    height: 7,
+    borderRadius: 1.5,
+  },
+  rollPhotoWrap: {
+    flex: 1,
+    aspectRatio: 0.82,
+    borderRadius: 4,
+    overflow: 'hidden',
+    position: 'relative',
     backgroundColor: '#18181B',
   },
-  filmTopBar: {
+  rollAudioBadge: {
     position: 'absolute',
-    top: 4,
-    left: 5,
-    right: 5,
+    bottom: 4,
+    left: 4,
+  },
+  rollMetaBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingHorizontal: 11,
+    paddingTop: 3,
   },
-  filmFrameCode: {
-    color: '#FCD34D',
-    fontSize: 9,
-    fontWeight: '900',
-    backgroundColor: 'rgba(0,0,0,0.68)',
-    paddingHorizontal: 4,
-    paddingVertical: 1,
-    borderRadius: 4,
+  rollFrameCode: {
+    fontSize: 8.5,
+    fontWeight: '800',
+    letterSpacing: 0.3,
   },
   filmMultiBadge: {
-    backgroundColor: 'rgba(0,0,0,0.75)',
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    backgroundColor: 'rgba(0,0,0,0.72)',
     paddingHorizontal: 5,
     paddingVertical: 1,
     borderRadius: 6,
   },
-  filmMultiText: { color: '#FFFFFF', fontSize: 9, fontWeight: '900' },
-  mosaicOverlay: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    backgroundColor: 'rgba(0,0,0,0.62)',
-    flexDirection: 'row',
+  filmMultiText: { color: '#FFFFFF', fontSize: 8.5, fontWeight: '900' },
+  mosaicIcons: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  mosaicMiniIcon: { fontSize: 8.5 },
+  dayGroupSection: {
+    width: '100%',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 14,
   },
-  mosaicDate: { color: '#FFFFFF', fontSize: 9, fontWeight: '800' },
-  mosaicIcons: { flexDirection: 'row', alignItems: 'center', gap: 3 },
-  mosaicMiniIcon: { fontSize: 10 },
+  timeBadgePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+  },
+  timeBadgeText: { fontSize: 10.5, fontWeight: '800' },
 });

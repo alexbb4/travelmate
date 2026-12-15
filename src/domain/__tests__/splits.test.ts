@@ -41,4 +41,10 @@ describe('splits', () => {
     expect(Object.values(shares).reduce((a, b) => a + b, 0)).toBe(100);
     expect(shares.priya).toBe(34);
   });
+
+  it('handles non-100% percentage totals by throwing a clear error', () => {
+    expect(() =>
+      computePercentSplit(10000, { alex: 5000, sam: 3000, priya: 1500 }, ['alex', 'sam', 'priya'])
+    ).toThrow(/100%/);
+  });
 });

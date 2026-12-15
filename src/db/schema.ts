@@ -9,7 +9,9 @@ CREATE TABLE IF NOT EXISTS app_settings (
   default_currency TEXT NOT NULL DEFAULT 'INR',
   owner_person_id TEXT NOT NULL DEFAULT 'self',
   scrapbook_view_mode TEXT NOT NULL DEFAULT 'masonry',
-  onboarding_completed INTEGER NOT NULL DEFAULT 0
+  onboarding_completed INTEGER NOT NULL DEFAULT 0,
+  auto_save_gallery INTEGER NOT NULL DEFAULT 0,
+  ui_theme TEXT NOT NULL DEFAULT 'liquid-glass'
 );
 
 CREATE TABLE IF NOT EXISTS people (
@@ -30,6 +32,7 @@ CREATE TABLE IF NOT EXISTS trips (
   start_date TEXT,
   end_date TEXT,
   default_currency TEXT NOT NULL DEFAULT 'INR',
+  budget_cap_minor INTEGER,
   created_at TEXT NOT NULL
 );
 
@@ -49,6 +52,7 @@ CREATE TABLE IF NOT EXISTS expenses (
   paid_by_person_id TEXT NOT NULL REFERENCES people(id),
   split_mode TEXT NOT NULL,
   receipt_uri TEXT,
+  scrapbook_entry_id TEXT REFERENCES scrapbook_entries(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL
 );
 
@@ -82,6 +86,39 @@ CREATE TABLE IF NOT EXISTS scrapbook_entries (
   media_json TEXT,
   audio_uri TEXT,
   audio_duration_sec INTEGER,
+  is_favorite INTEGER NOT NULL DEFAULT 0,
+  vibe_tag TEXT,
+  latitude REAL,
+  longitude REAL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS trip_packing_items (
+  id TEXT PRIMARY KEY,
+  trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  is_packed INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS trip_itinerary_items (
+  id TEXT PRIMARY KEY,
+  trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+  day_number INTEGER NOT NULL DEFAULT 1,
+  time_label TEXT NOT NULL DEFAULT '09:00',
+  title TEXT NOT NULL,
+  note TEXT,
+  is_done INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS trip_docs (
+  id TEXT PRIMARY KEY,
+  trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  doc_type TEXT NOT NULL DEFAULT 'ticket',
+  reference_code TEXT,
+  file_uri TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
 

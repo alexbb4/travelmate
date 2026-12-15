@@ -37,6 +37,9 @@ export function parseScrapbookMediaList(entry: {
                   pins: Array.isArray((rawMarkups as MarkupDocument).pins)
                     ? (rawMarkups as MarkupDocument).pins
                     : [],
+                  texts: Array.isArray((rawMarkups as MarkupDocument).texts)
+                    ? (rawMarkups as MarkupDocument).texts
+                    : [],
                 }
               : EMPTY_MARKUP_DOC;
           clean.push({

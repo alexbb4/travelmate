@@ -49,5 +49,26 @@ describe('pdf trip recap builder', () => {
     expect(html).toContain('Corner Coffee — Madikeri');
     expect(html).toContain('Rohan');
     expect(html).toContain('₹750');
+
+    const photoHtml = buildTripRecapHtml({
+      tripTitle: 'Coorg Trip',
+      summaries,
+      expenses,
+      settlements: [],
+      peopleById: { self: { name: 'Sam' }, rohan: { name: 'Rohan' } },
+      linkedSnaps: [
+        {
+          title: 'Sunset Peak',
+          locationLabel: 'Coorg',
+          caption: 'Great view!',
+          imageUri: 'file://sunset.jpg',
+          createdAt: '2026-12-01',
+        },
+      ],
+      includePhotos: true,
+    });
+    expect(photoHtml).toContain('class="snapGrid"');
+    expect(photoHtml).toContain('file://sunset.jpg');
+    expect(photoHtml).toContain('Great view!');
   });
 });

@@ -1,14 +1,16 @@
 import { Tabs, useRouter } from 'expo-router';
 import React, { useState } from 'react';
 
+import { AppLoadingOverlay } from '@/components/AppLoader';
 import { ConfirmDialog, type ConfirmDialogState } from '@/components/ConfirmDialog';
 import { FloatingDock } from '@/components/FloatingDock';
 import { QuickAddSheet } from '@/components/QuickAddSheet';
-import { createScrapbookEntry, listTrips } from '@/db/repository';
+import { createScrapbookEntry, getAppSettings, listTrips, type Trip } from '@/db/repository';
 import {
   appendPhotosToMediaList,
   serializeScrapbookMediaList,
 } from '@/domain/scrapbookMedia';
+import { findActiveTripForDate } from '@/domain/tripInsights';
 import {
   pickImageFromCamera,
   pickMultipleImagesFromGallery,
@@ -17,19 +19,35 @@ import {
 export default function TabLayout() {
   const router = useRouter();
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [activeTrip, setActiveTrip] = useState<Trip | null>(null);
+  const [savingSnap, setSavingSnap] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
+
+  const openQuickSheet = async () => {
+    setSheetOpen(true);
+    const trips = await listTrips();
+    setActiveTrip(findActiveTripForDate(trips));
+  };
 
   const handleCapture = async (source: 'camera' | 'gallery') => {
     try {
-      const uris =
-        source === 'camera'
-          ? await pickImageFromCamera().then((u) => (u ? [u] : []))
-          : await pickMultipleImagesFromGallery(10);
+      let uris: string[] = [];
+      if (source === 'camera') {
+        const settings = await getAppSettings();
+        const u = await pickImageFromCamera(settings.autoSaveGallery);
+        if (u) uris = [u];
+      } else {
+        uris = await pickMultipleImagesFromGallery(10);
+      }
       if (uris.length === 0) return;
+      setSavingSnap(true);
+      const trips = await listTrips();
+      const matchedTrip = findActiveTripForDate(trips);
       const packed = serializeScrapbookMediaList(
         appendPhotosToMediaList([], uris, (i) => (i === 0 ? 'cover' : `ph_${Date.now()}_${i}`))
       );
       const entry = await createScrapbookEntry({
+        tripId: matchedTrip?.id ?? null,
         imageUri: packed.imageUri,
         markupsJson: packed.markupsJson,
         mediaJson: packed.mediaJson,
@@ -42,6 +60,8 @@ export default function TabLayout() {
         message: err instanceof Error ? err.message : 'Unable to capture photo',
         hideCancel: true,
       });
+    } finally {
+      setSavingSnap(false);
     }
   };
 
@@ -51,7 +71,8 @@ export default function TabLayout() {
       router.push('/trip/create');
       return;
     }
-    router.push({ pathname: '/expense/add', params: { tripId: trips[0].id } });
+    const matchedTrip = findActiveTripForDate(trips);
+    router.push({ pathname: '/expense/add', params: { tripId: (matchedTrip ?? trips[0]).id } });
   };
 
   return (
@@ -59,7 +80,7 @@ export default function TabLayout() {
       <Tabs
         screenOptions={{ headerShown: false }}
         tabBar={(props) => (
-          <FloatingDock {...props} onPressQuickAdd={() => setSheetOpen(true)} />
+          <FloatingDock {...props} onPressQuickAdd={openQuickSheet} />
         )}
       >
         <Tabs.Screen name="index" options={{ title: 'Scrapbook' }} />
@@ -69,6 +90,7 @@ export default function TabLayout() {
 
       <QuickAddSheet
         visible={sheetOpen}
+        activeTrip={activeTrip}
         onClose={() => setSheetOpen(false)}
         onSnapPhoto={() => handleCapture('camera')}
         onPickGallery={() => handleCapture('gallery')}
@@ -76,6 +98,7 @@ export default function TabLayout() {
         onNewTrip={() => router.push('/trip/create')}
       />
 
+      <AppLoadingOverlay visible={savingSnap} label="Saving snap..." sublabel="Preparing your memory" />
       <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
     </>
   );

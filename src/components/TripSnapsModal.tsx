@@ -16,6 +16,8 @@ import {
   type Trip,
 } from '@/db/repository';
 import { filterScrapbookEntries } from '@/domain/scrapbookTimeline';
+import { GlassSurface } from '@/components/GlassSurface';
+import { KeyboardAwareContainer } from '@/components/KeyboardAwareContainer';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { useResponsive } from '@/theme/responsive';
 import { RADII } from '@/theme/tokens';
@@ -115,14 +117,16 @@ export function TripSnapsModal({
 
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable
-          style={[
-            styles.sheet,
-            { backgroundColor: palette.card, borderColor: palette.border },
-          ]}
-          onPress={(e) => e.stopPropagation()}
-        >
+      <KeyboardAwareContainer>
+      <Pressable
+        style={[
+          styles.backdrop,
+          { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.20)' : 'rgba(0,0,0,0.52)' },
+        ]}
+        onPress={onClose}
+      >
+        <Pressable onPress={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: 640, maxHeight: '85%', alignSelf: 'center' }}>
+          <GlassSurface variant="card" borderRadius={22} style={styles.sheet}>
           <View style={styles.header}>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={[styles.title, { color: palette.ink }]} numberOfLines={1}>
@@ -296,8 +300,10 @@ export function TripSnapsModal({
               }}
             />
           )}
+          </GlassSurface>
         </Pressable>
       </Pressable>
+      </KeyboardAwareContainer>
     </Modal>
   );
 }

@@ -1,11 +1,14 @@
 import React from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { GlassSurface } from '@/components/GlassSurface';
+import type { Trip } from '@/db/repository';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { RADII } from '@/theme/tokens';
 
 interface QuickAddSheetProps {
   visible: boolean;
+  activeTrip?: Trip | null;
   onClose: () => void;
   onSnapPhoto: () => void;
   onPickGallery: () => void;
@@ -15,6 +18,7 @@ interface QuickAddSheetProps {
 
 export function QuickAddSheet({
   visible,
+  activeTrip = null,
   onClose,
   onSnapPhoto,
   onPickGallery,
@@ -26,32 +30,32 @@ export function QuickAddSheet({
   const actions = [
     {
       icon: '📸',
-      title: 'Snap Scrapbook Photo',
-      sub: 'Capture via camera & mark up directly',
+      title: 'Take Photo',
+      sub: 'Capture with camera and add notes',
       tint: palette.warmSoft,
       textTint: palette.warm,
       onPress: onSnapPhoto,
     },
     {
       icon: '🖼️',
-      title: 'Pick from Gallery',
-      sub: 'Annotate an existing photo & optionally tag a trip',
+      title: 'Choose from Gallery',
+      sub: 'Pick an existing photo and link to a trip',
       tint: palette.tile,
       textTint: palette.ink,
       onPress: onPickGallery,
     },
     {
       icon: '💸',
-      title: 'Fast Add Expense',
-      sub: 'Log bill with numpad & partial split',
+      title: 'Add Expense',
+      sub: 'Log a bill and split with trip members',
       tint: palette.accentSoft,
       textTint: palette.accent,
       onPress: onAddExpense,
     },
     {
       icon: '🧳',
-      title: 'Create New Trip',
-      sub: 'Pick saved friends & trip currency',
+      title: 'New Trip',
+      sub: 'Set dates, currency & travel companions',
       tint: palette.tile,
       textTint: palette.ink,
       onPress: onNewTrip,
@@ -60,16 +64,38 @@ export function QuickAddSheet({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable
-          style={[
-            styles.sheet,
-            { backgroundColor: palette.card, borderColor: palette.border },
-          ]}
-          onPress={(e) => e.stopPropagation()}
-        >
+      <Pressable
+        style={[
+          styles.backdrop,
+          { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.20)' : 'rgba(0,0,0,0.52)' },
+        ]}
+        onPress={onClose}
+      >
+        <Pressable onPress={(e) => e.stopPropagation()}>
+          <GlassSurface variant="card" borderRadius={24} style={styles.sheet}>
           <View style={[styles.handle, { backgroundColor: palette.border }]} />
           <Text style={[styles.title, { color: palette.ink }]}>Quick Action</Text>
+          {activeTrip ? (
+            <View
+              style={{
+                backgroundColor: palette.accentSoft,
+                borderColor: palette.accent,
+                borderWidth: 1,
+                borderRadius: 14,
+                paddingHorizontal: 12,
+                paddingVertical: 9,
+                marginBottom: 10,
+              }}
+            >
+              <Text style={{ color: palette.accent, fontSize: 12, fontWeight: '900' }}>
+                {activeTrip.emoji} Active Trip: {activeTrip.title}
+              </Text>
+              <Text style={{ color: palette.sub, fontSize: 10.5, marginTop: 2 }}>
+                {activeTrip.startDate ?? ''}
+                {activeTrip.endDate ? ` – ${activeTrip.endDate}` : ''} • New memories &amp; bills auto-tag here
+              </Text>
+            </View>
+          ) : null}
           <View style={styles.list}>
             {actions.map((act) => (
               <Pressable
@@ -96,6 +122,7 @@ export function QuickAddSheet({
               </Pressable>
             ))}
           </View>
+          </GlassSurface>
         </Pressable>
       </Pressable>
     </Modal>

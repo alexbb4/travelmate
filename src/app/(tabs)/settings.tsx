@@ -5,26 +5,35 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AppLoadingOverlay } from '@/components/AppLoader';
 import { ConfirmDialog, type ConfirmDialogState } from '@/components/ConfirmDialog';
+import { GlassSurface } from '@/components/GlassSurface';
+import { KeyboardAwareContainer } from '@/components/KeyboardAwareContainer';
+import { LiquidBackdrop } from '@/components/LiquidBackdrop';
 import { PersonAvatar } from '@/components/PersonAvatar';
+import { StorageOptimizerModal } from '@/components/StorageOptimizerModal';
 import {
   createPerson,
   deletePerson,
   deleteReminderRecord,
+  getAppSettings,
   listPeople,
   listReminders,
+  updateAppSettings,
   updatePerson,
   type Person,
   type ReminderRecord,
 } from '@/db/repository';
 import { CURRENCIES, getCurrencyInfo } from '@/domain/currency';
 import { exportBackupFile, importBackupFile } from '@/services/backup';
+import { getTravelmateStorageStats } from '@/services/media';
 import { cancelLocalReminder } from '@/services/notifications';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { useResponsive } from '@/theme/responsive';
@@ -35,11 +44,16 @@ export default function SettingsScreen() {
     palette,
     themeMode,
     setThemeMode,
+    uiTheme,
+    themeSpec,
+    availableThemes,
+    setUiTheme,
     defaultCurrency,
     setDefaultCurrency,
     reloadSettings,
   } = useAppTheme();
   const { formMaxWidth, horizontalPadding } = useResponsive();
+  const isLiquid = Boolean(themeSpec.surface.liquidGlass);
   const router = useRouter();
 
   const [people, setPeople] = useState<Person[]>([]);
@@ -53,12 +67,25 @@ export default function SettingsScreen() {
   const [email, setEmail] = useState('');
   const [upiId, setUpiId] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
+  const [autoSaveGallery, setAutoSaveGallery] = useState(false);
+  const [storageModalOpen, setStorageModalOpen] = useState(false);
+  const [storageStats, setStorageStats] = useState<{ fileCount: number; totalBytes: number }>({
+    fileCount: 0,
+    totalBytes: 0,
+  });
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
 
   const loadData = useCallback(async () => {
-    const [pRows, rRows] = await Promise.all([listPeople(), listReminders()]);
+    const [pRows, rRows, appSet, stats] = await Promise.all([
+      listPeople(),
+      listReminders(),
+      getAppSettings(),
+      getTravelmateStorageStats(),
+    ]);
     setPeople(pRows);
     setReminders(rRows);
+    setAutoSaveGallery(appSet.autoSaveGallery);
+    setStorageStats(stats);
   }, []);
 
   useFocusEffect(
@@ -200,12 +227,19 @@ export default function SettingsScreen() {
     alignSelf: 'center' as const,
   };
 
+  const modalBackdropBg =
+    palette.mode === 'light' ? 'rgba(15, 23, 42, 0.48)' : 'rgba(2, 6, 16, 0.72)';
+  const modalTileBg = palette.mode === 'light' ? '#F1F5F9' : '#1E293B';
+  const modalInputBorder =
+    palette.mode === 'light' ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.14)';
+
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: palette.bg }]} edges={['top']}>
+      <LiquidBackdrop />
       <View style={[styles.header, boundStyle, { paddingHorizontal: horizontalPadding }]}>
-        <Text style={[styles.title, { color: palette.ink }]}>Settings & People</Text>
+        <Text style={[styles.title, { color: palette.ink }]}>Settings</Text>
         <Text style={[styles.subtitle, { color: palette.sub }]}>
-          Theme mode, currency & global saved friends
+          Appearance, currency, contacts &amp; backups
         </Text>
       </View>
 
@@ -213,112 +247,214 @@ export default function SettingsScreen() {
         contentContainerStyle={[
           styles.scroll,
           boundStyle,
-          { paddingHorizontal: horizontalPadding },
+          {
+            paddingHorizontal: horizontalPadding,
+            paddingBottom: themeSpec.chrome.dockMode === 'floating-overlay' ? 124 : 24,
+          },
         ]}
       >
         {/* Owner Profile Card */}
         {owner ? (
-          <Pressable
-            onPress={() => openEditPerson(owner)}
-            style={[
-              styles.rowCard,
-              { backgroundColor: palette.card, borderColor: palette.border },
-            ]}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-              <PersonAvatar name={owner.name} color={owner.avatarColor} size={38} />
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.rowTitle, { color: palette.ink }]}>
-                  Your Profile: {owner.name}
-                </Text>
-                <Text style={[styles.rowSub, { color: palette.sub }]} numberOfLines={1}>
-                  {owner.upiId
-                    ? `UPI: ${owner.upiId}`
-                    : 'Used in expense splits & WhatsApp slips'}
-                </Text>
+          <Pressable onPress={() => openEditPerson(owner)}>
+            <GlassSurface variant="card" borderRadius={18} style={styles.rowCard}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                <PersonAvatar name={owner.name} color={owner.avatarColor} size={38} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.rowTitle, { color: palette.ink }]}>
+                    Your Profile: {owner.name}
+                  </Text>
+                  <Text style={[styles.rowSub, { color: palette.sub }]} numberOfLines={1}>
+                    {owner.upiId
+                      ? `UPI: ${owner.upiId}`
+                      : 'Shown in expense splits & payment summaries'}
+                  </Text>
+                </View>
               </View>
-            </View>
-            <View style={[styles.pill, { backgroundColor: palette.tile }]}>
-              <Text style={[styles.pillText, { color: palette.ink }]}>Rename</Text>
-            </View>
+              <View style={[styles.pill, { backgroundColor: palette.tile }]}>
+                <Text style={[styles.pillText, { color: palette.ink }]}>Rename</Text>
+              </View>
+            </GlassSurface>
           </Pressable>
         ) : null}
 
         {/* Theme Mode Switcher */}
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: palette.card, borderColor: palette.border },
-          ]}
+        <GlassSurface
+          variant="card"
+          borderRadius={isLiquid ? 20 : 18}
+          style={styles.card}
         >
-          <Text style={[styles.sectionLabel, { color: palette.muted }]}>THEME STYLE</Text>
-          <View style={styles.themeGrid}>
-            {(
-              [
-                { id: 'light', icon: '☀️', label: 'White', bg: '#FFFFFF', ink: '#141413' },
-                { id: 'dark', icon: '🌙', label: 'Dark', bg: '#141418', ink: '#FAFAFA' },
-                { id: 'system', icon: '📱', label: 'System', bg: palette.tile, ink: palette.ink },
-              ] as { id: ThemeMode; icon: string; label: string; bg: string; ink: string }[]
-            ).map((opt) => {
-              const active = themeMode === opt.id;
-              return (
+          <Text style={[styles.sectionLabel, { color: palette.muted }]}>APPEARANCE</Text>
+          {isLiquid ? (
+            <View
+              style={[
+                styles.segmentedTrack,
+                {
+                  backgroundColor: palette.tile,
+                  borderColor: palette.glassBorder,
+                },
+              ]}
+            >
+              {(
+                [
+                  { id: 'light', label: 'Light' },
+                  { id: 'dark', label: 'Dark' },
+                  { id: 'system', label: 'Auto' },
+                ] as { id: ThemeMode; label: string }[]
+              ).map((opt) => {
+                const active = themeMode === opt.id;
+                const modalBackdropBg =
+    palette.mode === 'light' ? 'rgba(15, 23, 42, 0.48)' : 'rgba(2, 6, 16, 0.72)';
+  const modalTileBg = palette.mode === 'light' ? '#F1F5F9' : '#1E293B';
+  const modalInputBorder =
+    palette.mode === 'light' ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.14)';
+
+  return (
+                  <Pressable
+                    key={opt.id}
+                    onPress={() => setThemeMode(opt.id)}
+                    style={[
+                      styles.segmentedItem,
+                      active && {
+                        backgroundColor: palette.accentSoft,
+                        borderColor: palette.glassHighlight,
+                        borderWidth: 1,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.segmentedText,
+                        { color: active ? palette.ink : palette.sub },
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : (
+            <View style={styles.themeGrid}>
+              {(
+                [
+                  { id: 'light', icon: '☀️', label: 'Light', bg: '#FFFFFF', ink: '#141413' },
+                  { id: 'dark', icon: '🌙', label: 'Dark', bg: '#141418', ink: '#FAFAFA' },
+                  { id: 'system', icon: '🌓', label: 'Auto', bg: palette.tile, ink: palette.ink },
+                ] as { id: ThemeMode; icon: string; label: string; bg: string; ink: string }[]
+              ).map((opt) => {
+                const active = themeMode === opt.id;
+                const modalBackdropBg =
+    palette.mode === 'light' ? 'rgba(15, 23, 42, 0.48)' : 'rgba(2, 6, 16, 0.72)';
+  const modalTileBg = palette.mode === 'light' ? '#F1F5F9' : '#1E293B';
+  const modalInputBorder =
+    palette.mode === 'light' ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.14)';
+
+  return (
+                  <Pressable
+                    key={opt.id}
+                    onPress={() => setThemeMode(opt.id)}
+                    style={[
+                      styles.themeCard,
+                      {
+                        backgroundColor: opt.bg,
+                        borderColor: active ? palette.accent : palette.border,
+                        borderWidth: active ? 2 : 1,
+                      },
+                    ]}
+                  >
+                    <Text style={styles.themeIcon}>{opt.icon}</Text>
+                    <Text style={[styles.themeLabel, { color: opt.ink }]}>{opt.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+
+          <Text style={[styles.sectionLabel, { color: palette.muted, marginTop: 4 }]}>
+            INTERFACE STYLE
+          </Text>
+          <View style={{ gap: 8 }}>
+            {availableThemes.map((t) => {
+              const active = uiTheme === t.id;
+              const modalBackdropBg =
+    palette.mode === 'light' ? 'rgba(15, 23, 42, 0.48)' : 'rgba(2, 6, 16, 0.72)';
+  const modalTileBg = palette.mode === 'light' ? '#F1F5F9' : '#1E293B';
+  const modalInputBorder =
+    palette.mode === 'light' ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.14)';
+
+  return (
                 <Pressable
-                  key={opt.id}
-                  onPress={() => setThemeMode(opt.id)}
+                  key={t.id}
+                  onPress={() => setUiTheme(t.id)}
                   style={[
-                    styles.themeCard,
+                    styles.personRow,
                     {
-                      backgroundColor: opt.bg,
+                      backgroundColor: active ? palette.accentSoft : palette.tile,
                       borderColor: active ? palette.accent : palette.border,
-                      borderWidth: active ? 2 : 1,
+                      borderWidth: active ? 1.5 : 1,
                     },
                   ]}
                 >
-                  <Text style={styles.themeIcon}>{opt.icon}</Text>
-                  <Text style={[styles.themeLabel, { color: opt.ink }]}>{opt.label}</Text>
+                  <View style={{ flexDirection: 'row', gap: 4 }}>
+                    {t.swatches.map((hex, i) => (
+                      <View
+                        key={i}
+                        style={{
+                          width: 12,
+                          height: 12,
+                          borderRadius: 6,
+                          backgroundColor: hex,
+                          borderWidth: 1,
+                          borderColor: palette.border,
+                        }}
+                      />
+                    ))}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.personName, { color: palette.ink }]}>{t.label}</Text>
+                    <Text style={[styles.personSub, { color: palette.sub }]} numberOfLines={1}>
+                      {t.description}
+                    </Text>
+                  </View>
+                  {active ? (
+                    <Text style={{ color: palette.accent, fontSize: 12, fontWeight: '800' }}>
+                      Active
+                    </Text>
+                  ) : null}
                 </Pressable>
               );
             })}
           </View>
-        </View>
+        </GlassSurface>
 
         {/* Default Currency */}
-        <Pressable
-          onPress={() => setCurrencyModalOpen(true)}
-          style={[
-            styles.rowCard,
-            { backgroundColor: palette.card, borderColor: palette.border },
-          ]}
-        >
-          <View style={styles.rowTextWrap}>
-            <Text style={[styles.rowTitle, { color: palette.ink }]}>
-              Default Currency
-            </Text>
-            <Text style={[styles.rowSub, { color: palette.sub }]}>
-              Used as default when creating new trips
-            </Text>
-          </View>
-          <View style={[styles.pill, { backgroundColor: palette.tile }]}>
-            <Text style={[styles.pillText, { color: palette.ink }]}>
-              {currencyInfo.code} {currencyInfo.symbol} ▾
-            </Text>
-          </View>
+        <Pressable onPress={() => setCurrencyModalOpen(true)}>
+          <GlassSurface variant="card" borderRadius={18} style={styles.rowCard}>
+            <View style={styles.rowTextWrap}>
+              <Text style={[styles.rowTitle, { color: palette.ink }]}>
+                Default Currency
+              </Text>
+              <Text style={[styles.rowSub, { color: palette.sub }]}>
+                Used as default when creating new trips
+              </Text>
+            </View>
+            <View style={[styles.pill, { backgroundColor: palette.tile }]}>
+              <Text style={[styles.pillText, { color: palette.ink }]}>
+                {currencyInfo.code} {currencyInfo.symbol} ▾
+              </Text>
+            </View>
+          </GlassSurface>
         </Pressable>
 
         {/* Global Saved People Directory */}
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: palette.card, borderColor: palette.border },
-          ]}
-        >
+        <GlassSurface variant="card" borderRadius={18} style={styles.card}>
           <View style={styles.dirHeader}>
             <View style={styles.rowTextWrap}>
               <Text style={[styles.rowTitle, { color: palette.ink }]}>
                 Saved People ({contacts.length})
               </Text>
               <Text style={[styles.rowSub, { color: palette.sub }]}>
-                Reused across trips with WhatsApp & Email
+                Quickly add travel companions across trips
               </Text>
             </View>
             <Pressable
@@ -332,7 +468,7 @@ export default function SettingsScreen() {
           <View style={styles.peopleList}>
             {contacts.length === 0 ? (
               <Text style={[styles.rowSub, { color: palette.muted }]}>
-                No saved friends yet. Tap + Add to store WhatsApp & Email details.
+                No saved contacts yet. Tap + Add to save friends for trip splits.
               </Text>
             ) : (
               contacts.map((person) => {
@@ -340,7 +476,13 @@ export default function SettingsScreen() {
                   [person.phone, person.email, person.upiId]
                     .filter(Boolean)
                     .join(' • ') || 'Tap to add phone, email or UPI ID';
-                return (
+                const modalBackdropBg =
+    palette.mode === 'light' ? 'rgba(15, 23, 42, 0.48)' : 'rgba(2, 6, 16, 0.72)';
+  const modalTileBg = palette.mode === 'light' ? '#F1F5F9' : '#1E293B';
+  const modalInputBorder =
+    palette.mode === 'light' ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.14)';
+
+  return (
                   <Pressable
                     key={person.id}
                     onPress={() => openEditPerson(person)}
@@ -365,21 +507,16 @@ export default function SettingsScreen() {
               })
             )}
           </View>
-        </View>
+        </GlassSurface>
 
         {/* Scheduled Reminders Hub */}
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: palette.card, borderColor: palette.border },
-          ]}
-        >
+        <GlassSurface variant="card" borderRadius={18} style={styles.card}>
           <Text style={[styles.sectionLabel, { color: palette.muted }]}>
             SCHEDULED REMINDERS ({reminders.length})
           </Text>
-          {reminders.length === 0 ? (
+            {reminders.length === 0 ? (
             <Text style={[styles.rowSub, { color: palette.muted }]}>
-              No active reminders. Schedule one from any Scrapbook snap or Trip settlement.
+              No active reminders. Schedule one from any Memory or Trip settlement.
             </Text>
           ) : (
             <View style={styles.peopleList}>
@@ -418,17 +555,56 @@ export default function SettingsScreen() {
               ))}
             </View>
           )}
-        </View>
+        </GlassSurface>
+
+        {/* Media Storage & Gallery Auto-Save */}
+        <GlassSurface variant="card" borderRadius={18} style={styles.card}>
+          <Text style={[styles.sectionLabel, { color: palette.muted }]}>
+            MEDIA STORAGE &amp; GALLERY
+          </Text>
+          <View style={styles.peopleList}>
+            <View style={[styles.personRow, { backgroundColor: palette.tile }]}>
+              <View style={styles.rowTextWrap}>
+                <Text style={[styles.personName, { color: palette.ink }]}>
+                  🖼️ Auto-Save Photos to Gallery
+                </Text>
+                <Text style={[styles.personSub, { color: palette.sub }]} numberOfLines={2}>
+                  Off by default. Saves a copy of new photos to your gallery.
+                </Text>
+              </View>
+              <Switch
+                value={autoSaveGallery}
+                onValueChange={async (val) => {
+                  setAutoSaveGallery(val);
+                  await updateAppSettings({ autoSaveGallery: val });
+                }}
+                trackColor={{ false: palette.border, true: palette.accent }}
+                thumbColor="#FFFFFF"
+              />
+            </View>
+            <Pressable
+              onPress={() => setStorageModalOpen(true)}
+              style={[styles.personRow, { backgroundColor: palette.tile }]}
+            >
+              <View style={styles.rowTextWrap}>
+                <Text style={[styles.personName, { color: palette.ink }]}>
+                  💾 Internal Media Storage
+                </Text>
+                <Text style={[styles.personSub, { color: palette.sub }]}>
+                  {(storageStats.totalBytes / (1024 * 1024)).toFixed(1)} MB ({storageStats.fileCount} files) • Tap to optimize
+                </Text>
+              </View>
+              <View style={[styles.pill, { backgroundColor: palette.accentSoft }]}>
+                <Text style={[styles.pillText, { color: palette.accent }]}>Optimize ›</Text>
+              </View>
+            </Pressable>
+          </View>
+        </GlassSurface>
 
         {/* Device Backup Export & Restore */}
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: palette.card, borderColor: palette.border },
-          ]}
-        >
+        <GlassSurface variant="card" borderRadius={18} style={styles.card}>
           <Text style={[styles.sectionLabel, { color: palette.muted }]}>
-            DEVICE BACKUP (.JSON)
+            BACKUP &amp; RESTORE
           </Text>
           <View style={styles.peopleList}>
             <Pressable
@@ -461,7 +637,7 @@ export default function SettingsScreen() {
                   📥 Restore from Backup File
                 </Text>
                 <Text style={[styles.personSub, { color: palette.sub }]} numberOfLines={2}>
-                  Import a saved Travelmate JSON backup onto this device
+                  Restore trips, bills, and memories from a backup file
                 </Text>
               </View>
               <View style={[styles.pill, { backgroundColor: palette.card }]}>
@@ -469,52 +645,61 @@ export default function SettingsScreen() {
               </View>
             </Pressable>
           </View>
-        </View>
+        </GlassSurface>
       </ScrollView>
 
       {/* Currency Picker Modal */}
       <Modal
         visible={currencyModalOpen}
         transparent
-        animationType="slide"
+        animationType="fade"
         onRequestClose={() => setCurrencyModalOpen(false)}
       >
         <Pressable
-          style={styles.modalBackdrop}
+          style={[styles.modalBackdrop, { backgroundColor: modalBackdropBg }]}
           onPress={() => setCurrencyModalOpen(false)}
         >
           <Pressable
-            style={[
-              styles.modalCard,
-              { backgroundColor: palette.card, borderColor: palette.border },
-            ]}
+            style={{ width: '100%', maxWidth: 520, alignSelf: 'center' }}
             onPress={(e) => e.stopPropagation()}
           >
-            <Text style={[styles.modalTitle, { color: palette.ink }]}>
-              Default Currency
-            </Text>
-            <ScrollView style={{ maxHeight: 320 }}>
-              {CURRENCIES.map((c) => (
-                <Pressable
-                  key={c.code}
-                  onPress={async () => {
-                    await setDefaultCurrency(c.code);
-                    setCurrencyModalOpen(false);
-                  }}
-                  style={[
-                    styles.currencyOpt,
-                    {
-                      backgroundColor:
-                        defaultCurrency === c.code ? palette.accentSoft : palette.tile,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.currencyOptText, { color: palette.ink }]}>
-                    {c.code} ({c.symbol}) — {c.name}
-                  </Text>
-                </Pressable>
-              ))}
-            </ScrollView>
+            <GlassSurface variant="modal" borderRadius={22} style={styles.modalCard}>
+              <Text style={[styles.modalTitle, { color: palette.ink }]}>
+                Select Default Currency
+              </Text>
+              <ScrollView style={{ maxHeight: 320 }}>
+                {CURRENCIES.map((c) => {
+                  const selected = defaultCurrency === c.code;
+                  return (
+                    <Pressable
+                      key={c.code}
+                      onPress={async () => {
+                        await setDefaultCurrency(c.code);
+                        setCurrencyModalOpen(false);
+                      }}
+                      style={[
+                        styles.currencyOpt,
+                        {
+                          backgroundColor: selected ? palette.accentSoft : modalTileBg,
+                          borderWidth: 1,
+                          borderColor: selected ? palette.accent : modalInputBorder,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.currencyOptText, { color: palette.ink }]}>
+                        {c.code} ({c.symbol}) — {c.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+              <Pressable
+                onPress={() => setCurrencyModalOpen(false)}
+                style={[styles.modalBtn, { flex: 0, backgroundColor: modalTileBg, marginTop: 4 }]}
+              >
+                <Text style={[styles.modalBtnText, { color: palette.ink }]}>Close</Text>
+              </Pressable>
+            </GlassSurface>
           </Pressable>
         </Pressable>
       </Modal>
@@ -526,88 +711,99 @@ export default function SettingsScreen() {
         animationType="fade"
         onRequestClose={() => setPersonModalOpen(false)}
       >
+        <KeyboardAwareContainer>
         <Pressable
-          style={styles.modalBackdrop}
+          style={[styles.modalBackdrop, { backgroundColor: modalBackdropBg }]}
           onPress={() => setPersonModalOpen(false)}
         >
           <Pressable
-            style={[
-              styles.modalCard,
-              { backgroundColor: palette.card, borderColor: palette.border },
-            ]}
+            style={{ width: '100%', maxWidth: 520, alignSelf: 'center' }}
             onPress={(e) => e.stopPropagation()}
           >
-            <Text style={[styles.modalTitle, { color: palette.ink }]}>
-              {editingPerson?.isSelf
-                ? 'Edit Your Profile'
-                : editingPerson
-                ? 'Edit Contact'
-                : 'Add Saved Person'}
-            </Text>
-            <TextInput
-              value={name}
-              onChangeText={setName}
-              placeholder={editingPerson?.isSelf ? 'Name (defaults to "You")' : 'Name (required)'}
-              placeholderTextColor={palette.muted}
-              style={[
-                styles.input,
-                { backgroundColor: palette.tile, color: palette.ink, borderColor: palette.border },
-              ]}
-            />
-            <TextInput
-              value={phone}
-              onChangeText={setPhone}
-              placeholder="WhatsApp phone (optional)"
-              keyboardType="phone-pad"
-              placeholderTextColor={palette.muted}
-              style={[
-                styles.input,
-                { backgroundColor: palette.tile, color: palette.ink, borderColor: palette.border },
-              ]}
-            />
-            <TextInput
-              value={email}
-              onChangeText={setEmail}
-              placeholder="Email (optional)"
-              keyboardType="email-address"
-              autoCapitalize="none"
-              placeholderTextColor={palette.muted}
-              style={[
-                styles.input,
-                { backgroundColor: palette.tile, color: palette.ink, borderColor: palette.border },
-              ]}
-            />
-            <TextInput
-              value={upiId}
-              onChangeText={setUpiId}
-              placeholder="UPI ID (optional, e.g. name@okicici)"
-              autoCapitalize="none"
-              placeholderTextColor={palette.muted}
-              style={[
-                styles.input,
-                { backgroundColor: palette.tile, color: palette.ink, borderColor: palette.border },
-              ]}
-            />
-            <View style={styles.modalActions}>
-              <Pressable
-                onPress={() => setPersonModalOpen(false)}
-                style={[styles.modalBtn, { backgroundColor: palette.tile }]}
-              >
-                <Text style={[styles.modalBtnText, { color: palette.ink }]}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                onPress={handleSavePerson}
-                style={[styles.modalBtn, { backgroundColor: palette.accent }]}
-              >
-                <Text style={[styles.modalBtnText, { color: palette.accentInk }]}>
-                  Save
-                </Text>
-              </Pressable>
-            </View>
+            <GlassSurface variant="modal" borderRadius={22} style={styles.modalCard}>
+              <Text style={[styles.modalTitle, { color: palette.ink }]}>
+                {editingPerson?.isSelf
+                  ? 'Edit Your Profile'
+                  : editingPerson
+                  ? 'Edit Contact'
+                  : 'Add Saved Person'}
+              </Text>
+              <TextInput
+                value={name}
+                onChangeText={setName}
+                placeholder={editingPerson?.isSelf ? 'Name (defaults to "You")' : 'Name (required)'}
+                placeholderTextColor={palette.muted}
+                style={[
+                  styles.input,
+                  { backgroundColor: modalTileBg, color: palette.ink, borderColor: modalInputBorder },
+                ]}
+              />
+              <TextInput
+                value={phone}
+                onChangeText={setPhone}
+                placeholder="Phone number (optional)"
+                keyboardType="phone-pad"
+                placeholderTextColor={palette.muted}
+                style={[
+                  styles.input,
+                  { backgroundColor: modalTileBg, color: palette.ink, borderColor: modalInputBorder },
+                ]}
+              />
+              <TextInput
+                value={email}
+                onChangeText={setEmail}
+                placeholder="Email (optional)"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                placeholderTextColor={palette.muted}
+                style={[
+                  styles.input,
+                  { backgroundColor: modalTileBg, color: palette.ink, borderColor: modalInputBorder },
+                ]}
+              />
+              <TextInput
+                value={upiId}
+                onChangeText={setUpiId}
+                placeholder="UPI ID (optional, e.g. name@okicici)"
+                autoCapitalize="none"
+                placeholderTextColor={palette.muted}
+                style={[
+                  styles.input,
+                  { backgroundColor: modalTileBg, color: palette.ink, borderColor: modalInputBorder },
+                ]}
+              />
+              <View style={styles.modalActions}>
+                <Pressable
+                  onPress={() => setPersonModalOpen(false)}
+                  style={[styles.modalBtn, { backgroundColor: modalTileBg }]}
+                >
+                  <Text style={[styles.modalBtnText, { color: palette.ink }]}>Cancel</Text>
+                </Pressable>
+                <Pressable
+                  onPress={handleSavePerson}
+                  style={[styles.modalBtn, { backgroundColor: palette.accent }]}
+                >
+                  <Text style={[styles.modalBtnText, { color: palette.accentInk }]}>
+                    Save
+                  </Text>
+                </Pressable>
+              </View>
+            </GlassSurface>
           </Pressable>
         </Pressable>
+        </KeyboardAwareContainer>
       </Modal>
 
+      <AppLoadingOverlay
+        visible={backupBusy}
+        label="Processing backup..."
+        sublabel="Preparing trips, expenses & photos"
+      />
+      <StorageOptimizerModal
+        visible={storageModalOpen}
+        onClose={() => setStorageModalOpen(false)}
+        onChanged={loadData}
+      />
       <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
     </SafeAreaView>
   );
@@ -619,12 +815,27 @@ const styles = StyleSheet.create({
   title: { fontSize: 22, fontWeight: '800', letterSpacing: -0.3 },
   subtitle: { fontSize: 12, marginTop: 2 },
   scroll: { paddingHorizontal: 16, paddingBottom: 24, gap: 12 },
-  card: { borderRadius: RADII.card, borderWidth: 1, padding: 16, gap: 12 },
+  card: { borderRadius: 20, borderWidth: 1, padding: 16, gap: 12 },
   sectionLabel: { fontSize: 11, fontWeight: '800', letterSpacing: 0.7 },
+  segmentedTrack: {
+    flexDirection: 'row',
+    borderRadius: 999,
+    borderWidth: 1,
+    padding: 4,
+    gap: 4,
+  },
+  segmentedItem: {
+    flex: 1,
+    borderRadius: 999,
+    paddingVertical: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentedText: { fontSize: 13, fontWeight: '700' },
   themeGrid: { flexDirection: 'row', gap: 8 },
   themeCard: {
     flex: 1,
-    borderRadius: 16,
+    borderRadius: 14,
     paddingVertical: 14,
     alignItems: 'center',
     gap: 4,
@@ -632,7 +843,7 @@ const styles = StyleSheet.create({
   themeIcon: { fontSize: 18 },
   themeLabel: { fontSize: 12, fontWeight: '800' },
   rowCard: {
-    borderRadius: RADII.card,
+    borderRadius: 18,
     borderWidth: 1,
     padding: 16,
     flexDirection: 'row',
@@ -643,7 +854,7 @@ const styles = StyleSheet.create({
   rowTextWrap: { flex: 1, minWidth: 0 },
   rowTitle: { fontSize: 14, fontWeight: '800' },
   rowSub: { fontSize: 11, marginTop: 2 },
-  pill: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: RADII.pill, flexShrink: 0 },
+  pill: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 12, flexShrink: 0 },
   pillText: { fontSize: 12, fontWeight: '800' },
   dirHeader: {
     flexDirection: 'row',
@@ -651,7 +862,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
-  addBtn: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: RADII.pill, flexShrink: 0 },
+  addBtn: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12, flexShrink: 0 },
   addBtnText: { fontSize: 12, fontWeight: '800' },
   peopleList: { gap: 8 },
   personRow: {

@@ -48,7 +48,7 @@ export function startVoiceDictation(callbacks: {
     callbacks.onError?.(
       Platform.OS === 'web'
         ? 'Live speech dictation is not supported in this browser. Try Chrome/Edge or use Voice Note recording.'
-        : 'Use your Android/iOS keyboard microphone to dictate text, or tap 🎤 Voice Note to record an audio clip.'
+        : 'Use your keyboard microphone to dictate text, or tap 🎤 Voice Note to record audio.'
     );
     return null;
   }

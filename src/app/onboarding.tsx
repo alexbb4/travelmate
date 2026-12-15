@@ -12,6 +12,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { GlassSurface } from '@/components/GlassSurface';
+import { LiquidBackdrop } from '@/components/LiquidBackdrop';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { useResponsive } from '@/theme/responsive';
 import { RADII, type ThemeMode } from '@/theme/tokens';
@@ -66,6 +68,7 @@ export default function OnboardingScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: palette.bg }]}>
+      <LiquidBackdrop />
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -100,18 +103,13 @@ export default function OnboardingScreen() {
           <View style={styles.hero}>
             <Text style={[styles.title, { color: palette.ink }]}>Travelmate 🧳📷</Text>
             <Text style={[styles.subtitle, { color: palette.sub }]}>
-              Set a few optional basics. Nothing is mandatory — leave blank to appear as{' '}
+              Optional basics for your trip splits — leave blank to appear as{' '}
               <Text style={{ fontWeight: '800', color: palette.ink }}>"You"</Text>.
             </Text>
           </View>
 
           {/* Optional Profile */}
-          <View
-            style={[
-              styles.card,
-              { backgroundColor: palette.card, borderColor: palette.border },
-            ]}
-          >
+          <GlassSurface variant="card" borderRadius={18} style={styles.card}>
             <Text style={[styles.sectionLabel, { color: palette.muted }]}>
               YOUR INFO (OPTIONAL)
             </Text>
@@ -167,15 +165,10 @@ export default function OnboardingScreen() {
             <Text style={[styles.previewHint, { color: palette.accent }]}>
               Preview in splits: <Text style={{ fontWeight: '900' }}>{previewName}</Text>
             </Text>
-          </View>
+          </GlassSurface>
 
           {/* Default Currency */}
-          <View
-            style={[
-              styles.card,
-              { backgroundColor: palette.card, borderColor: palette.border },
-            ]}
-          >
+          <GlassSurface variant="card" borderRadius={18} style={styles.card}>
             <Text style={[styles.sectionLabel, { color: palette.muted }]}>
               DEFAULT CURRENCY
             </Text>
@@ -205,24 +198,19 @@ export default function OnboardingScreen() {
                 );
               })}
             </View>
-          </View>
+          </GlassSurface>
 
           {/* Theme Preference */}
-          <View
-            style={[
-              styles.card,
-              { backgroundColor: palette.card, borderColor: palette.border },
-            ]}
-          >
+          <GlassSurface variant="card" borderRadius={18} style={styles.card}>
             <Text style={[styles.sectionLabel, { color: palette.muted }]}>
               APPEARANCE
             </Text>
             <View style={styles.themeRow}>
               {(
                 [
-                  { id: 'light', label: '☀️ White' },
+                  { id: 'light', label: '☀️ Light' },
                   { id: 'dark', label: '🌙 Dark' },
-                  { id: 'system', label: '📱 System' },
+                  { id: 'system', label: '🌓 Auto' },
                 ] as { id: ThemeMode; label: string }[]
               ).map((t) => {
                 const active = themeMode === t.id;
@@ -250,7 +238,7 @@ export default function OnboardingScreen() {
                 );
               })}
             </View>
-          </View>
+          </GlassSurface>
 
           <Pressable
             disabled={saving}
@@ -275,15 +263,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  badge: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: RADII.pill },
+  badge: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12 },
   badgeText: { fontSize: 12, fontWeight: '800' },
-  skipBtn: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: RADII.pill },
-  skipText: { fontSize: 12, fontWeight: '800' },
+  skipBtn: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 12 },
+  skipText: { fontSize: 12, fontWeight: '700' },
   scroll: { flexGrow: 1, paddingBottom: 24, gap: 14 },
   hero: { paddingTop: 6, gap: 6 },
   title: { fontSize: 26, fontWeight: '900', letterSpacing: -0.4 },
   subtitle: { fontSize: 13, lineHeight: 19 },
-  card: { borderRadius: RADII.card, borderWidth: 1, padding: 16, gap: 10 },
+  card: { borderRadius: 18, borderWidth: 1, padding: 16, gap: 10 },
   sectionLabel: { fontSize: 11, fontWeight: '800', letterSpacing: 0.7 },
   input: {
     borderRadius: RADII.tile,

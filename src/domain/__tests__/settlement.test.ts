@@ -114,4 +114,120 @@ describe('settlement', () => {
       { fromPersonId: 'priya', toPersonId: 'sam', amountMinor: 30000, currencyCode: 'THB' },
     ]);
   });
+
+  it('handles 3-way circular payers, partial splits, and partial settlement accurately', () => {
+    const circularExpenses: ExpenseRecord[] = [
+      {
+        id: 'c1',
+        tripId: 't_3p',
+        title: 'Hotel',
+        category: 'Stay',
+        amountMinor: 300000, // 3000.00 paid by Alex, equal 1000 each
+        currencyCode: 'USD',
+        paidByPersonId: 'alex',
+        splitMode: 'equal',
+        createdAt: '2026-12-01T10:00:00Z',
+        splits: [
+          { personId: 'alex', shareMinor: 100000 },
+          { personId: 'sam', shareMinor: 100000 },
+          { personId: 'priya', shareMinor: 100000 },
+        ],
+      },
+      {
+        id: 'c2',
+        tripId: 't_3p',
+        title: 'Cafe',
+        category: 'Food',
+        amountMinor: 150000, // 1500.00 paid by Sam, split 2-of-3 (Sam & Priya: 750 each)
+        currencyCode: 'USD',
+        paidByPersonId: 'sam',
+        splitMode: 'equal',
+        createdAt: '2026-12-01T14:00:00Z',
+        splits: [
+          { personId: 'sam', shareMinor: 75000 },
+          { personId: 'priya', shareMinor: 75000 },
+        ],
+      },
+      {
+        id: 'c3',
+        tripId: 't_3p',
+        title: 'Cab',
+        category: 'Ride',
+        amountMinor: 90000, // 900.00 paid by Priya, exact split: Alex 500, Sam 200, Priya 200
+        currencyCode: 'USD',
+        paidByPersonId: 'priya',
+        splitMode: 'exact',
+        createdAt: '2026-12-01T18:00:00Z',
+        splits: [
+          { personId: 'alex', shareMinor: 50000 },
+          { personId: 'sam', shareMinor: 20000 },
+          { personId: 'priya', shareMinor: 20000 },
+        ],
+      },
+    ];
+
+    // Before settlement:
+    // Alex: paid 3000 - share (1000 + 500) = +1500
+    // Sam: paid 1500 - share (1000 + 750 + 200) = -450
+    // Priya: paid 900 - share (1000 + 750 + 200) = -1050
+    const [before] = summarizeTripByCurrency({
+      expenses: circularExpenses,
+      settlements: [],
+      memberIds: ['alex', 'sam', 'priya'],
+      ownerPersonId: 'alex',
+    });
+
+    expect(before.totalSpendMinor).toBe(540000);
+    expect(before.balancesByPerson).toEqual({
+      alex: 150000,
+      sam: -45000,
+      priya: -105000,
+    });
+    expect(
+      Object.values(before.balancesByPerson).reduce((a, b) => a + b, 0)
+    ).toBe(0);
+    expect(before.transfers).toEqual([
+      { fromPersonId: 'priya', toPersonId: 'alex', amountMinor: 105000, currencyCode: 'USD' },
+      { fromPersonId: 'sam', toPersonId: 'alex', amountMinor: 45000, currencyCode: 'USD' },
+    ]);
+
+    // Partial settlement: Priya pays Alex 500.00 first; Sam pays 450.00 in full
+    const partialSettlements: SettlementRecord[] = [
+      {
+        id: 'ps1',
+        tripId: 't_3p',
+        fromPersonId: 'priya',
+        toPersonId: 'alex',
+        amountMinor: 50000,
+        currencyCode: 'USD',
+        settledAt: '2026-12-02T09:00:00Z',
+      },
+      {
+        id: 'ps2',
+        tripId: 't_3p',
+        fromPersonId: 'sam',
+        toPersonId: 'alex',
+        amountMinor: 45000,
+        currencyCode: 'USD',
+        settledAt: '2026-12-02T10:00:00Z',
+      },
+    ];
+
+    const [afterPartial] = summarizeTripByCurrency({
+      expenses: circularExpenses,
+      settlements: partialSettlements,
+      memberIds: ['alex', 'sam', 'priya'],
+      ownerPersonId: 'alex',
+    });
+
+    expect(afterPartial.totalSpendMinor).toBe(540000);
+    expect(afterPartial.balancesByPerson).toEqual({
+      alex: 55000,
+      sam: 0,
+      priya: -55000,
+    });
+    expect(afterPartial.transfers).toEqual([
+      { fromPersonId: 'priya', toPersonId: 'alex', amountMinor: 55000, currencyCode: 'USD' },
+    ]);
+  });
 });

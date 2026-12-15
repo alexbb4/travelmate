@@ -6,6 +6,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -13,9 +14,14 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ConfirmDialog, type ConfirmDialogState } from '@/components/ConfirmDialog';
+import { GlassSurface } from '@/components/GlassSurface';
+import { KeyboardAwareContainer } from '@/components/KeyboardAwareContainer';
+import { LiquidBackdrop } from '@/components/LiquidBackdrop';
 import { PersonAvatar } from '@/components/PersonAvatar';
+import { TripMembersModal } from '@/components/TripMembersModal';
 import {
   createExpense,
+  createScrapbookEntry,
   deleteExpense,
   getExpenseById,
   getTripById,
@@ -66,9 +72,18 @@ export default function AddExpenseScreen() {
   const { palette, defaultCurrency } = useAppTheme();
   const { horizontalPadding, isShortScreen } = useResponsive();
   const router = useRouter();
-  const { tripId: paramTripId, expenseId } = useLocalSearchParams<{
+  const {
+    tripId: paramTripId,
+    expenseId,
+    scrapbookEntryId: paramScrapbookId,
+    prefillTitle,
+    prefillReceiptUri,
+  } = useLocalSearchParams<{
     tripId?: string;
     expenseId?: string;
+    scrapbookEntryId?: string;
+    prefillTitle?: string;
+    prefillReceiptUri?: string;
   }>();
   const isEditing = Boolean(expenseId);
 
@@ -81,7 +96,7 @@ export default function AddExpenseScreen() {
   const [currencyCode, setCurrencyCode] = useState(defaultCurrency);
   const [amountStr, setAmountStr] = useState('0');
   const [category, setCategory] = useState('Food');
-  const [customTitle, setCustomTitle] = useState('');
+  const [customTitle, setCustomTitle] = useState(!expenseId && prefillTitle ? prefillTitle : '');
   const [titleModalOpen, setTitleModalOpen] = useState(false);
 
   const [paidById, setPaidById] = useState('self');
@@ -91,11 +106,18 @@ export default function AddExpenseScreen() {
 
   const [exactInputs, setExactInputs] = useState<Record<string, string>>({});
   const [percentInputs, setPercentInputs] = useState<Record<string, string>>({});
-  const [receiptUri, setReceiptUri] = useState<string | null>(null);
+  const [receiptUri, setReceiptUri] = useState<string | null>(
+    !expenseId && prefillReceiptUri ? prefillReceiptUri : null
+  );
+  const [linkedScrapbookId, setLinkedScrapbookId] = useState<string | null>(
+    !expenseId && paramScrapbookId ? paramScrapbookId : null
+  );
+  const [saveToMemories, setSaveToMemories] = useState(false);
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const [scrapbookPickOpen, setScrapbookPickOpen] = useState(false);
   const [scrapbookSnaps, setScrapbookSnaps] = useState<ScrapbookEntry[]>([]);
   const [listeningBill, setListeningBill] = useState(false);
+  const [membersModalOpen, setMembersModalOpen] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
 
   useEffect(() => {
@@ -135,6 +157,7 @@ export default function AddExpenseScreen() {
         setPaidById(existing.paidByPersonId);
         setSplitMode(existing.splitMode);
         setReceiptUri(existing.receiptUri ?? null);
+        setLinkedScrapbookId(existing.scrapbookEntryId ?? null);
         setSplitIds(new Set(existing.splits.map((s) => s.personId)));
 
         const nextExact: Record<string, string> = {};
@@ -256,28 +279,39 @@ export default function AddExpenseScreen() {
     });
   };
 
-  const openModeDrawer = (mode: SplitMode) => {
+  const openModeDrawer = (mode: SplitMode, forceReset = false) => {
     setSplitMode(mode);
     if (mode === 'exact') {
-      const equal = amountMinor > 0 && selectedMembers.length > 0
-        ? computeEqualSplit(amountMinor, selectedMembers.map((m) => m.id))
-        : {};
-      const next: Record<string, string> = {};
-      for (const m of selectedMembers) {
-        const val = (equal[m.id] ?? 0) / 10 ** currencyInfo.decimals;
-        next[m.id] = val ? String(val) : '';
+      const hasSaved =
+        !forceReset &&
+        selectedMembers.some((m) => (exactInputs[m.id] ?? '').trim().length > 0);
+      if (!hasSaved) {
+        const equal =
+          amountMinor > 0 && selectedMembers.length > 0
+            ? computeEqualSplit(amountMinor, selectedMembers.map((m) => m.id))
+            : {};
+        const next: Record<string, string> = {};
+        for (const m of selectedMembers) {
+          const val = (equal[m.id] ?? 0) / 10 ** currencyInfo.decimals;
+          next[m.id] = val ? String(val) : '';
+        }
+        setExactInputs(next);
       }
-      setExactInputs(next);
       setSplitDrawerOpen(true);
     } else if (mode === 'percent') {
-      const count = Math.max(1, selectedMembers.length);
-      const base = Math.floor(100 / count);
-      const next: Record<string, string> = {};
-      selectedMembers.forEach((m, i) => {
-        const val = i === 0 ? 100 - base * (count - 1) : base;
-        next[m.id] = String(val);
-      });
-      setPercentInputs(next);
+      const hasSaved =
+        !forceReset &&
+        selectedMembers.some((m) => (percentInputs[m.id] ?? '').trim().length > 0);
+      if (!hasSaved) {
+        const count = Math.max(1, selectedMembers.length);
+        const base = Math.floor(100 / count);
+        const next: Record<string, string> = {};
+        selectedMembers.forEach((m, i) => {
+          const val = i === 0 ? 100 - base * (count - 1) : base;
+          next[m.id] = String(val);
+        });
+        setPercentInputs(next);
+      }
       setSplitDrawerOpen(true);
     }
   };
@@ -333,6 +367,17 @@ export default function AddExpenseScreen() {
         );
       }
 
+      let finalScrapbookId = linkedScrapbookId;
+      if (receiptUri && saveToMemories && !finalScrapbookId) {
+        const createdSnap = await createScrapbookEntry({
+          tripId: activeTripId,
+          imageUri: receiptUri,
+          title: customTitle.trim() || category,
+        });
+        finalScrapbookId = createdSnap.id;
+        setLinkedScrapbookId(createdSnap.id);
+      }
+
       const payload = {
         tripId: activeTripId,
         title: customTitle.trim() || category,
@@ -342,6 +387,7 @@ export default function AddExpenseScreen() {
         paidByPersonId: paidById,
         splitMode,
         receiptUri,
+        scrapbookEntryId: finalScrapbookId ?? null,
         splits: selectedMembers.map((m) => ({
           personId: m.id,
           shareMinor: finalShares[m.id],
@@ -361,7 +407,12 @@ export default function AddExpenseScreen() {
         setAmountStr('0');
         setCustomTitle('');
         setReceiptUri(null);
+        setLinkedScrapbookId(null);
+        setSaveToMemories(false);
         setSplitMode('equal');
+        setExactInputs({});
+        setPercentInputs({});
+        setSplitIds(new Set(members.map((m) => m.id)));
       } else {
         router.replace({ pathname: '/trip/[id]/settle', params: { id: activeTripId } });
       }
@@ -397,13 +448,13 @@ export default function AddExpenseScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: palette.bg }]}>
+      <LiquidBackdrop />
       {/* Top Bar */}
       <View style={[styles.topBar, boundStyle, { paddingHorizontal: horizontalPadding }]}>
-        <Pressable
-          onPress={() => router.back()}
-          style={[styles.closeBtn, { backgroundColor: palette.tile }]}
-        >
-          <Text style={[styles.closeText, { color: palette.ink }]}>✕</Text>
+        <Pressable onPress={() => router.back()}>
+          <GlassSurface borderRadius={999} style={styles.closeBtn}>
+            <Text style={[styles.closeText, { color: palette.ink }]}>✕</Text>
+          </GlassSurface>
         </Pressable>
         <Pressable
           disabled={isEditing || allTrips.length <= 1}
@@ -468,6 +519,7 @@ export default function AddExpenseScreen() {
       </View>
 
       {/* Zero-Scroll on normal screens, graceful scroll on short phones */}
+      <KeyboardAwareContainer>
       <ScrollView
         contentContainerStyle={[
           styles.body,
@@ -476,14 +528,13 @@ export default function AddExpenseScreen() {
         ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
       >
         {/* Hero Amount + Category + Optional Note */}
-        <View
-          style={[
-            styles.card,
-            isShortScreen && { padding: 9, gap: 7 },
-            { backgroundColor: palette.card, borderColor: palette.border },
-          ]}
+        <GlassSurface
+          variant="card"
+          borderRadius={18}
+          style={[styles.card, isShortScreen && { padding: 9, gap: 7 }]}
         >
           <View style={styles.amountRow}>
             <Text style={[styles.amountSymbol, isShortScreen && { fontSize: 18 }, { color: palette.accent }]}>
@@ -552,15 +603,13 @@ export default function AddExpenseScreen() {
               <Text style={[styles.receiptAction, { color: palette.accent }]}>Edit</Text>
             </Pressable>
           ) : null}
-        </View>
+        </GlassSurface>
 
         {/* Payer + Avatar Bubbles Split */}
-        <View
-          style={[
-            styles.card,
-            isShortScreen && { padding: 9, gap: 6 },
-            { backgroundColor: palette.card, borderColor: palette.border },
-          ]}
+        <GlassSurface
+          variant="card"
+          borderRadius={18}
+          style={[styles.card, isShortScreen && { padding: 9, gap: 6 }]}
         >
           <View style={styles.splitTopRow}>
             <Pressable
@@ -649,16 +698,47 @@ export default function AddExpenseScreen() {
                 </Pressable>
               );
             })}
+            {trip ? (
+              <Pressable
+                onPress={() => setMembersModalOpen(true)}
+                style={[
+                  styles.bubbleCard,
+                  isShortScreen && { paddingVertical: 5, width: 86 },
+                  {
+                    backgroundColor: 'transparent',
+                    borderColor: palette.accent,
+                    borderStyle: 'dashed',
+                  },
+                ]}
+              >
+                <View
+                  style={{
+                    width: 34,
+                    height: 34,
+                    borderRadius: 17,
+                    backgroundColor: palette.accentSoft,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Text style={{ fontSize: 18, fontWeight: '900', color: palette.accent }}>+</Text>
+                </View>
+                <Text style={[styles.bubbleName, { color: palette.accent }]} numberOfLines={1}>
+                  Add
+                </Text>
+                <Text style={[styles.bubbleShare, { color: palette.sub }]}>
+                  Member
+                </Text>
+              </Pressable>
+            ) : null}
           </ScrollView>
-        </View>
+        </GlassSurface>
 
         {/* Built-in Calculator Numpad */}
-        <View
-          style={[
-            styles.numpadCard,
-            isShortScreen && { padding: 8, gap: 6 },
-            { backgroundColor: palette.card, borderColor: palette.border },
-          ]}
+        <GlassSurface
+          variant="card"
+          borderRadius={18}
+          style={[styles.numpadCard, isShortScreen && { padding: 8, gap: 6 }]}
         >
           <View style={[styles.numRows, isShortScreen && { gap: 4 }]}>
             {NUMPAD_ROWS.map((row, rowIdx) => (
@@ -712,7 +792,7 @@ export default function AddExpenseScreen() {
                   { backgroundColor: palette.tile, borderColor: palette.border },
                 ]}
               >
-                <Text style={[styles.anotherText, { color: palette.ink }]}>+ Another</Text>
+                <Text style={[styles.anotherText, { color: palette.ink }]}>+ Add Another</Text>
               </Pressable>
             )}
             <Pressable
@@ -732,8 +812,9 @@ export default function AddExpenseScreen() {
               </Text>
             </Pressable>
           </View>
-        </View>
+        </GlassSurface>
       </ScrollView>
+      </KeyboardAwareContainer>
 
       {/* Optional Custom Note Modal */}
       <Modal
@@ -742,6 +823,7 @@ export default function AddExpenseScreen() {
         animationType="fade"
         onRequestClose={() => setTitleModalOpen(false)}
       >
+        <KeyboardAwareContainer>
         <Pressable style={styles.modalBackdrop} onPress={() => setTitleModalOpen(false)}>
           <Pressable
             style={[styles.modalCard, { backgroundColor: palette.card, borderColor: palette.border }]}
@@ -787,6 +869,7 @@ export default function AddExpenseScreen() {
             </Pressable>
           </Pressable>
         </Pressable>
+        </KeyboardAwareContainer>
       </Modal>
 
       {/* Exact / Percent Split Drawer Modal */}
@@ -796,17 +879,82 @@ export default function AddExpenseScreen() {
         animationType="slide"
         onRequestClose={() => setSplitDrawerOpen(false)}
       >
-        <Pressable style={styles.modalBackdrop} onPress={() => setSplitDrawerOpen(false)}>
+        <KeyboardAwareContainer>
+        <Pressable
+          style={[
+            styles.modalBackdrop,
+            { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.20)' : 'rgba(0,0,0,0.45)' },
+          ]}
+          onPress={() => setSplitDrawerOpen(false)}
+        >
           <Pressable
-            style={[styles.modalCard, { backgroundColor: palette.card, borderColor: palette.border }]}
             onPress={(e) => e.stopPropagation()}
+            style={{ width: '100%', maxWidth: 460, alignSelf: 'center' }}
           >
-            <Text style={[styles.modalTitle, { color: palette.ink }]}>
-              {splitMode === 'exact' ? 'Exact Amounts' : 'Percentage Split (%)'}
-            </Text>
-            <Text style={[styles.modalSub, { color: palette.sub }]}>
-              Total: {formatMinorAmount(amountMinor, currencyCode)}
-            </Text>
+            <GlassSurface variant="card" borderRadius={22} style={styles.modalCard}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <Text style={[styles.modalTitle, { color: palette.ink }]}>
+                {splitMode === 'exact' ? 'Exact Amounts' : 'Percentage Split (%)'}
+              </Text>
+              <Pressable onPress={() => openModeDrawer(splitMode, true)}>
+                <Text style={{ fontSize: 12, fontWeight: '800', color: palette.accent }}>
+                  Reset Equal
+                </Text>
+              </Pressable>
+            </View>
+            {(() => {
+              if (splitMode === 'exact') {
+                const enteredMinor = selectedMembers.reduce((acc, m) => {
+                  try {
+                    return acc + toMinorUnits(exactInputs[m.id] || '0', currencyCode);
+                  } catch {
+                    return acc;
+                  }
+                }, 0);
+                const diff = amountMinor - enteredMinor;
+                const statusColor =
+                  diff === 0 ? palette.accent : diff > 0 ? palette.warm : palette.danger;
+                const statusText =
+                  diff === 0
+                    ? '✓ Balanced'
+                    : diff > 0
+                      ? `${formatMinorAmount(diff, currencyCode)} left`
+                      : `Over by ${formatMinorAmount(-diff, currencyCode)}`;
+                return (
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={[styles.modalSub, { color: palette.sub }]}>
+                      Total: {formatMinorAmount(amountMinor, currencyCode)}
+                    </Text>
+                    <Text style={{ fontSize: 12, fontWeight: '800', color: statusColor }}>
+                      {statusText}
+                    </Text>
+                  </View>
+                );
+              }
+              const totalBp = selectedMembers.reduce((acc, m) => {
+                const pct = Number.parseFloat(percentInputs[m.id] || '0');
+                return acc + (Number.isFinite(pct) ? Math.round(pct * 100) : 0);
+              }, 0);
+              const bpDiff = 10000 - totalBp;
+              const statusColor =
+                bpDiff === 0 ? palette.accent : bpDiff > 0 ? palette.warm : palette.danger;
+              const statusText =
+                bpDiff === 0
+                  ? '✓ 100%'
+                  : bpDiff > 0
+                    ? `${(bpDiff / 100).toFixed(1)}% left`
+                    : `${(-bpDiff / 100).toFixed(1)}% over`;
+              return (
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={[styles.modalSub, { color: palette.sub }]}>
+                    Total: {formatMinorAmount(amountMinor, currencyCode)}
+                  </Text>
+                  <Text style={{ fontSize: 12, fontWeight: '800', color: statusColor }}>
+                    {statusText}
+                  </Text>
+                </View>
+              );
+            })()}
             <ScrollView style={{ maxHeight: 260 }}>
               {selectedMembers.map((m) => (
                 <View key={m.id} style={styles.drawerRow}>
@@ -847,8 +995,10 @@ export default function AddExpenseScreen() {
                 Apply {splitMode === 'exact' ? 'Exact' : '%'} Split
               </Text>
             </Pressable>
+            </GlassSurface>
           </Pressable>
         </Pressable>
+        </KeyboardAwareContainer>
       </Modal>
       {/* Switch Trip Modal */}
       <Modal
@@ -857,6 +1007,7 @@ export default function AddExpenseScreen() {
         animationType="fade"
         onRequestClose={() => setTripPickerOpen(false)}
       >
+        <KeyboardAwareContainer>
         <Pressable style={styles.modalBackdrop} onPress={() => setTripPickerOpen(false)}>
           <Pressable
             style={[
@@ -892,6 +1043,7 @@ export default function AddExpenseScreen() {
             </ScrollView>
           </Pressable>
         </Pressable>
+        </KeyboardAwareContainer>
       </Modal>
 
       {/* Receipt Source Modal */}
@@ -901,6 +1053,7 @@ export default function AddExpenseScreen() {
         animationType="fade"
         onRequestClose={() => setReceiptModalOpen(false)}
       >
+        <KeyboardAwareContainer>
         <Pressable style={styles.modalBackdrop} onPress={() => setReceiptModalOpen(false)}>
           <Pressable
             style={[styles.modalCard, { backgroundColor: palette.card, borderColor: palette.border }]}
@@ -969,6 +1122,35 @@ export default function AddExpenseScreen() {
                 📷 Pick from Scrapbook Snaps
               </Text>
             </Pressable>
+            {receiptUri && !linkedScrapbookId ? (
+              <View
+                style={[
+                  styles.tripSwitchOpt,
+                  {
+                    backgroundColor: palette.tile,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                  },
+                ]}
+              >
+                <Text style={[styles.tripSwitchText, { color: palette.ink, flex: 1 }]}>
+                  📷 Also save photo to Memories
+                </Text>
+                <Switch
+                  value={saveToMemories}
+                  onValueChange={setSaveToMemories}
+                  trackColor={{ false: palette.border, true: palette.accent }}
+                />
+              </View>
+            ) : linkedScrapbookId ? (
+              <View style={[styles.tripSwitchOpt, { backgroundColor: palette.accentSoft }]}>
+                <Text style={[styles.tripSwitchText, { color: palette.accent }]}>
+                  ✓ Linked to Trip Memory
+                </Text>
+              </View>
+            ) : null}
             {receiptUri ? (
               <Pressable
                 onPress={() => {
@@ -984,6 +1166,7 @@ export default function AddExpenseScreen() {
             ) : null}
           </Pressable>
         </Pressable>
+        </KeyboardAwareContainer>
       </Modal>
 
       {/* Pick Receipt from Scrapbook Modal */}
@@ -993,6 +1176,7 @@ export default function AddExpenseScreen() {
         animationType="slide"
         onRequestClose={() => setScrapbookPickOpen(false)}
       >
+        <KeyboardAwareContainer>
         <Pressable style={styles.modalBackdrop} onPress={() => setScrapbookPickOpen(false)}>
           <Pressable
             style={[styles.modalCard, { backgroundColor: palette.card, borderColor: palette.border }]}
@@ -1012,6 +1196,7 @@ export default function AddExpenseScreen() {
                     key={snap.id}
                     onPress={() => {
                       setReceiptUri(snap.imageUri);
+                      setLinkedScrapbookId(snap.id);
                       setScrapbookPickOpen(false);
                     }}
                     style={[styles.receiptBar, { backgroundColor: palette.tile, marginBottom: 8 }]}
@@ -1031,9 +1216,26 @@ export default function AddExpenseScreen() {
             </ScrollView>
           </Pressable>
         </Pressable>
+        </KeyboardAwareContainer>
       </Modal>
 
       <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
+
+      <TripMembersModal
+        visible={membersModalOpen}
+        trip={trip}
+        onUpdated={async () => {
+          if (!activeTripId) return;
+          const nextMembers = await getTripMembers(activeTripId);
+          setMembers(nextMembers);
+          setSplitIds((prev) => {
+            const next = new Set(prev);
+            for (const m of nextMembers) next.add(m.id);
+            return next;
+          });
+        }}
+        onClose={() => setMembersModalOpen(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -1051,7 +1253,7 @@ const styles = StyleSheet.create({
   closeBtn: {
     width: 34,
     height: 34,
-    borderRadius: 17,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
@@ -1062,7 +1264,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
     paddingHorizontal: 10,
     paddingVertical: 7,
-    borderRadius: RADII.pill,
+    borderRadius: 12,
     borderWidth: 1,
     alignItems: 'center',
   },
@@ -1070,7 +1272,7 @@ const styles = StyleSheet.create({
   currencyPill: {
     paddingHorizontal: 10,
     paddingVertical: 7,
-    borderRadius: RADII.pill,
+    borderRadius: 12,
     flexShrink: 0,
   },
   currencyPillText: { fontSize: 12, fontWeight: '800' },
@@ -1081,7 +1283,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   card: {
-    borderRadius: RADII.card,
+    borderRadius: 18,
     borderWidth: 1,
     padding: 12,
     gap: 10,

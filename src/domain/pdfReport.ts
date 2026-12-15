@@ -19,7 +19,14 @@ export interface PdfRecapInput {
   expenses: ExpenseRecord[];
   settlements: SettlementRecord[];
   peopleById: Record<string, { name: string }>;
-  linkedSnaps: { title: string; locationLabel?: string | null; createdAt: string }[];
+  linkedSnaps: {
+    title: string;
+    locationLabel?: string | null;
+    caption?: string | null;
+    imageUri?: string | null;
+    createdAt: string;
+  }[];
+  includePhotos?: boolean;
 }
 
 /** Generates a self-contained printable HTML document for trip PDF export. */
@@ -107,6 +114,21 @@ export function buildTripRecapHtml(input: PdfRecapInput): string {
   const snapRows =
     input.linkedSnaps.length === 0
       ? '<p class="muted">No Scrapbook snaps linked to this trip yet.</p>'
+      : input.includePhotos
+      ? `<div class="snapGrid">${input.linkedSnaps
+          .map(
+            (s) =>
+              `<div class="snapCard">${
+                s.imageUri
+                  ? `<img src="${escapeHtml(s.imageUri)}" alt="${escapeHtml(s.title)}" />`
+                  : ''
+              }<div class="snapBody"><strong>${escapeHtml(s.title)}</strong>${
+                s.locationLabel ? `<div class="muted">📍 ${escapeHtml(s.locationLabel)}</div>` : ''
+              }${
+                s.caption ? `<div class="snapCap">${escapeHtml(s.caption)}</div>` : ''
+              }</div></div>`
+          )
+          .join('')}</div>`
       : `<ul>${input.linkedSnaps
           .map(
             (s) =>
@@ -132,6 +154,11 @@ export function buildTripRecapHtml(input: PdfRecapInput): string {
     th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #f4f4f5; }
     th { color: #52525b; font-size: 11px; text-transform: uppercase; }
     ul { margin: 4px 0 8px 18px; padding: 0; font-size: 13px; }
+    .snapGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+    .snapCard { border: 1px solid #e4e4e7; border-radius: 10px; overflow: hidden; break-inside: avoid; }
+    .snapCard img { width: 100%; height: 120px; object-fit: cover; display: block; }
+    .snapBody { padding: 8px; font-size: 11.5px; }
+    .snapCap { color: #52525b; font-size: 10.5px; margin-top: 3px; }
   </style>
 </head>
 <body>

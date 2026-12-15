@@ -1,6 +1,7 @@
 import React from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { GlassSurface } from '@/components/GlassSurface';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { RADII } from '@/theme/tokens';
 
@@ -35,46 +36,48 @@ export function ConfirmDialog({ dialog, onClose }: ConfirmDialogProps) {
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable
-          style={[
-            styles.card,
-            { backgroundColor: palette.card, borderColor: palette.border },
-          ]}
-          onPress={(e) => e.stopPropagation()}
-        >
-          <Text style={[styles.title, { color: palette.ink }]}>{dialog.title}</Text>
-          <Text style={[styles.message, { color: palette.sub }]}>{dialog.message}</Text>
-          <View style={styles.actions}>
-            {!dialog.hideCancel ? (
+      <Pressable
+        style={[
+          styles.backdrop,
+          { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.48)' : 'rgba(2, 6, 16, 0.72)' },
+        ]}
+        onPress={onClose}
+      >
+        <Pressable onPress={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: 360 }}>
+          <GlassSurface variant="modal" borderRadius={22} style={styles.card}>
+            <Text style={[styles.title, { color: palette.ink }]}>{dialog.title}</Text>
+            <Text style={[styles.message, { color: palette.sub }]}>{dialog.message}</Text>
+            <View style={styles.actions}>
+              {!dialog.hideCancel ? (
+                <Pressable
+                  onPress={onClose}
+                  style={[styles.btn, { backgroundColor: palette.tile }]}
+                >
+                  <Text style={[styles.btnText, { color: palette.ink }]}>
+                    {dialog.cancelLabel ?? 'Cancel'}
+                  </Text>
+                </Pressable>
+              ) : null}
               <Pressable
-                onPress={onClose}
-                style={[styles.btn, { backgroundColor: palette.tile }]}
-              >
-                <Text style={[styles.btnText, { color: palette.ink }]}>
-                  {dialog.cancelLabel ?? 'Cancel'}
-                </Text>
-              </Pressable>
-            ) : null}
-            <Pressable
-              onPress={handleConfirm}
-              style={[
-                styles.btn,
-                {
-                  backgroundColor: dialog.destructive ? palette.danger : palette.accent,
-                },
-              ]}
-            >
-              <Text
+                onPress={handleConfirm}
                 style={[
-                  styles.btnText,
-                  { color: dialog.destructive ? '#FFFFFF' : palette.accentInk },
+                  styles.btn,
+                  {
+                    backgroundColor: dialog.destructive ? palette.danger : palette.accent,
+                  },
                 ]}
               >
-                {dialog.confirmLabel ?? (dialog.hideCancel ? 'OK' : 'Confirm')}
-              </Text>
-            </Pressable>
-          </View>
+                <Text
+                  style={[
+                    styles.btnText,
+                    { color: dialog.destructive ? '#FFFFFF' : palette.accentInk },
+                  ]}
+                >
+                  {dialog.confirmLabel ?? (dialog.hideCancel ? 'OK' : 'Confirm')}
+                </Text>
+              </Pressable>
+            </View>
+          </GlassSurface>
         </Pressable>
       </Pressable>
     </Modal>

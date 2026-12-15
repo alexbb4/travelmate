@@ -1,6 +1,6 @@
 import { parseMarkupDocument } from './markup';
 
-export type ScrapbookViewMode = 'masonry' | 'timeline' | 'grid';
+export type ScrapbookViewMode = 'masonry' | 'timeline' | 'grid' | 'map';
 
 export interface TimelineEntryLike {
   id: string;

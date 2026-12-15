@@ -4,7 +4,6 @@ import Svg, { Circle, Line, Rect } from 'react-native-svg';
 
 import type { ScrapbookViewMode } from '@/domain/scrapbookTimeline';
 import { useAppTheme } from '@/theme/ThemeProvider';
-import { RADII } from '@/theme/tokens';
 
 interface ScrapbookViewSwitcherProps {
   mode: ScrapbookViewMode;
@@ -41,6 +40,24 @@ function ModeIcon({ mode, color }: { mode: ScrapbookViewMode; color: string }) {
       </Svg>
     );
   }
+  if (mode === 'map') {
+    return (
+      <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
+        <Circle cx={4} cy={4.5} r={2} fill={color} />
+        <Circle cx={12} cy={11.5} r={2} fill={color} />
+        <Line
+          x1={5.6}
+          y1={5.8}
+          x2={10.4}
+          y2={10.2}
+          stroke={color}
+          strokeWidth={1.7}
+          strokeDasharray="2 2"
+          strokeLinecap="round"
+        />
+      </Svg>
+    );
+  }
   return (
     <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
       <Rect x={2} y={2} width={3.3} height={3.3} rx={0.9} fill={color} />
@@ -57,19 +74,23 @@ function ModeIcon({ mode, color }: { mode: ScrapbookViewMode; color: string }) {
 }
 
 const MODES: { id: ScrapbookViewMode; label: string }[] = [
-  { id: 'masonry', label: 'Masonry view' },
-  { id: 'timeline', label: 'Timeline view' },
-  { id: 'grid', label: 'Grid view' },
+  { id: 'masonry', label: 'Masonry layout' },
+  { id: 'timeline', label: 'Timeline' },
+  { id: 'grid', label: 'Memory roll' },
+  { id: 'map', label: 'Map' },
 ];
 
 export function ScrapbookViewSwitcher({ mode, onChange }: ScrapbookViewSwitcherProps) {
-  const { palette } = useAppTheme();
+  const { palette, themeSpec } = useAppTheme();
+  const isCleanGlass = Boolean(themeSpec.surface.liquidGlass);
 
   return (
     <View
       style={[
         styles.pill,
-        { backgroundColor: palette.tile, borderColor: palette.border },
+        isCleanGlass
+          ? { backgroundColor: 'transparent', borderColor: 'transparent', borderWidth: 0, gap: 4 }
+          : { backgroundColor: palette.tile, borderColor: palette.glassBorder },
       ]}
     >
       {MODES.map((m) => {
@@ -83,13 +104,30 @@ export function ScrapbookViewSwitcher({ mode, onChange }: ScrapbookViewSwitcherP
             accessibilityState={{ selected: active }}
             style={[
               styles.btn,
-              active && { backgroundColor: palette.accent },
+              !isCleanGlass && active && { backgroundColor: palette.accentSoft },
+              isCleanGlass && { opacity: active ? 1 : 0.52 },
             ]}
           >
             <ModeIcon
               mode={m.id}
-              color={active ? palette.accentInk : palette.sub}
+              color={
+                isCleanGlass
+                  ? active
+                    ? palette.ink
+                    : palette.sub
+                  : active
+                    ? palette.accent
+                    : palette.sub
+              }
             />
+            {active ? (
+              <View
+                style={[
+                  styles.dot,
+                  { backgroundColor: isCleanGlass ? palette.accent : palette.accent },
+                ]}
+              />
+            ) : null}
           </Pressable>
         );
       })}
@@ -101,16 +139,24 @@ const styles = StyleSheet.create({
   pill: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: RADII.pill,
+    borderRadius: 14,
     borderWidth: 1,
-    padding: 3,
+    paddingHorizontal: 4,
+    paddingVertical: 3,
     gap: 2,
   },
   btn: {
-    width: 32,
-    height: 28,
-    borderRadius: RADII.pill,
+    width: 30,
+    height: 30,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  dot: {
+    position: 'absolute',
+    bottom: 2,
+    width: 4,
+    height: 4,
+    borderRadius: 2,
   },
 });

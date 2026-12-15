@@ -1,6 +1,7 @@
 import React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { GlassSurface } from '@/components/GlassSurface';
 import type { Trip } from '@/db/repository';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { RADII } from '@/theme/tokens';
@@ -29,14 +30,15 @@ export function TripTagModal({
 
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable
-          style={[
-            styles.card,
-            { backgroundColor: palette.card, borderColor: palette.border },
-          ]}
-          onPress={(e) => e.stopPropagation()}
-        >
+      <Pressable
+        style={[
+          styles.backdrop,
+          { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.20)' : 'rgba(0,0,0,0.52)' },
+        ]}
+        onPress={onClose}
+      >
+        <Pressable onPress={(e) => e.stopPropagation()}>
+          <GlassSurface variant="card" borderRadius={22} style={styles.card}>
           <View style={styles.header}>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={[styles.title, { color: palette.ink }]} numberOfLines={1}>
@@ -110,6 +112,7 @@ export function TripTagModal({
               })
             )}
           </ScrollView>
+          </GlassSurface>
         </Pressable>
       </Pressable>
     </Modal>

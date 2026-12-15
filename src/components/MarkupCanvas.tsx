@@ -11,6 +11,8 @@ interface MarkupOverlayProps {
   draftStroke?: MarkupStroke | null;
   selectedPinId?: string | null;
   onSelectPin?: (pinId: string) => void;
+  selectedTextId?: string | null;
+  onSelectText?: (textId: string) => void;
 }
 
 function renderStroke(stroke: MarkupStroke, width: number, height: number) {
@@ -95,10 +97,13 @@ export function MarkupOverlay({
   draftStroke,
   selectedPinId,
   onSelectPin,
+  selectedTextId,
+  onSelectText,
 }: MarkupOverlayProps) {
   if (width <= 0 || height <= 0) return null;
 
   const strokes = draftStroke ? [...doc.strokes, draftStroke] : doc.strokes;
+  const texts = doc.texts ?? [];
 
   return (
     <View
@@ -153,6 +158,56 @@ export function MarkupOverlay({
           </View>
         );
       })}
+      {texts.map((t) => {
+        const fontSize =
+          width < 170
+            ? t.size === 'lg'
+              ? 14
+              : t.size === 'sm'
+              ? 10
+              : 12
+            : t.size === 'lg'
+            ? 24
+            : t.size === 'sm'
+            ? 14
+            : 18;
+        const safeLeft = Math.max(8, Math.min(Math.max(8, width - 40), t.x * width));
+        const safeTop = Math.max(8, Math.min(Math.max(8, height - 30), t.y * height));
+        const isSel = selectedTextId === t.id;
+        const label = (
+          <Text
+            style={[
+              styles.letterText,
+              {
+                color: t.color,
+                fontSize,
+              },
+            ]}
+          >
+            {t.text}
+          </Text>
+        );
+        if (onSelectText) {
+          return (
+            <Pressable
+              key={t.id}
+              onPress={() => onSelectText(t.id)}
+              style={[
+                styles.letterBox,
+                { left: safeLeft, top: safeTop },
+                isSel && styles.letterSelected,
+              ]}
+            >
+              {label}
+            </Pressable>
+          );
+        }
+        return (
+          <View key={t.id} style={[styles.letterBox, { left: safeLeft, top: safeTop }]}>
+            {label}
+          </View>
+        );
+      })}
     </View>
   );
 }
@@ -174,5 +229,22 @@ const styles = StyleSheet.create({
     color: '#141413',
     fontSize: 11,
     fontWeight: '700',
+  },
+  letterBox: {
+    position: 'absolute',
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  letterSelected: {
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+  },
+  letterText: {
+    fontWeight: '900',
+    textShadowColor: 'rgba(0,0,0,0.75)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
   },
 });

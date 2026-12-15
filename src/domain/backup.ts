@@ -2,10 +2,12 @@ import type { SplitMode } from './splits';
 
 export interface BackupAppSettings {
   themeMode: 'light' | 'dark' | 'system';
+  uiTheme?: string;
   defaultCurrency: string;
   ownerPersonId: string;
-  scrapbookViewMode: 'masonry' | 'timeline' | 'grid';
+  scrapbookViewMode: 'masonry' | 'timeline' | 'grid' | 'map';
   onboardingCompleted: boolean;
+  autoSaveGallery?: boolean;
 }
 
 export interface BackupPerson {
@@ -26,6 +28,7 @@ export interface BackupTrip {
   startDate: string | null;
   endDate: string | null;
   defaultCurrency: string;
+  budgetCapMinor?: number | null;
   createdAt: string;
 }
 
@@ -76,6 +79,39 @@ export interface BackupScrapbookEntry {
   mediaJson?: string | null;
   audioUri?: string | null;
   audioDurationSec?: number | null;
+  isFavorite?: boolean;
+  vibeTag?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  createdAt: string;
+}
+
+export interface BackupPackingItem {
+  id: string;
+  tripId: string;
+  label: string;
+  isPacked: boolean;
+  createdAt: string;
+}
+
+export interface BackupItineraryItem {
+  id: string;
+  tripId: string;
+  dayNumber: number;
+  timeLabel: string;
+  title: string;
+  note: string | null;
+  isDone: boolean;
+  createdAt: string;
+}
+
+export interface BackupTripDoc {
+  id: string;
+  tripId: string;
+  title: string;
+  docType: string;
+  referenceCode: string | null;
+  fileUri: string;
   createdAt: string;
 }
 
@@ -85,7 +121,7 @@ export interface BackupReminder {
   targetId: string;
   notificationId: string | null;
   triggerAt: string;
-  repeatRule: 'once' | 'weekly';
+  repeatRule: 'once' | 'daily' | 'weekly' | 'monthly';
   title: string;
   body: string;
   createdAt: string;
@@ -104,6 +140,9 @@ export interface BackupPayload {
   settlements: BackupSettlement[];
   scrapbookEntries: BackupScrapbookEntry[];
   reminders: BackupReminder[];
+  tripPackingItems?: BackupPackingItem[];
+  tripItineraryItems?: BackupItineraryItem[];
+  tripDocs?: BackupTripDoc[];
 }
 
 export function serializeBackupPayload(

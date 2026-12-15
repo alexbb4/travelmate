@@ -77,6 +77,105 @@ async function migrateAndSeed(db: SQLite.SQLiteDatabase): Promise<void> {
     }
     await db.execAsync('PRAGMA user_version = 5;');
   }
+
+  if (currentVersion < 6) {
+    const tripCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(trips);');
+    if (!tripCols.some((c) => c.name === 'budget_cap_minor')) {
+      await db.execAsync(`ALTER TABLE trips ADD COLUMN budget_cap_minor INTEGER;`);
+    }
+    const scrCols = await db.getAllAsync<{ name: string }>(
+      'PRAGMA table_info(scrapbook_entries);'
+    );
+    if (!scrCols.some((c) => c.name === 'is_favorite')) {
+      await db.execAsync(
+        `ALTER TABLE scrapbook_entries ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0;`
+      );
+    }
+    if (!scrCols.some((c) => c.name === 'vibe_tag')) {
+      await db.execAsync(`ALTER TABLE scrapbook_entries ADD COLUMN vibe_tag TEXT;`);
+    }
+
+    await db.execAsync(`
+      CREATE TABLE IF NOT EXISTS trip_packing_items (
+        id TEXT PRIMARY KEY,
+        trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+        label TEXT NOT NULL,
+        is_packed INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS trip_itinerary_items (
+        id TEXT PRIMARY KEY,
+        trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+        day_number INTEGER NOT NULL DEFAULT 1,
+        time_label TEXT NOT NULL DEFAULT '09:00',
+        title TEXT NOT NULL,
+        note TEXT,
+        is_done INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS trip_docs (
+        id TEXT PRIMARY KEY,
+        trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        doc_type TEXT NOT NULL DEFAULT 'ticket',
+        reference_code TEXT,
+        file_uri TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    `);
+
+    await db.execAsync('PRAGMA user_version = 6;');
+  }
+
+  if (currentVersion < 7) {
+    const scrCols = await db.getAllAsync<{ name: string }>(
+      'PRAGMA table_info(scrapbook_entries);'
+    );
+    if (!scrCols.some((c) => c.name === 'latitude')) {
+      await db.execAsync(`ALTER TABLE scrapbook_entries ADD COLUMN latitude REAL;`);
+    }
+    if (!scrCols.some((c) => c.name === 'longitude')) {
+      await db.execAsync(`ALTER TABLE scrapbook_entries ADD COLUMN longitude REAL;`);
+    }
+    await db.execAsync('PRAGMA user_version = 7;');
+  }
+
+  if (currentVersion < 8) {
+    const setCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(app_settings);');
+    if (!setCols.some((c) => c.name === 'auto_save_gallery')) {
+      await db.execAsync(
+        `ALTER TABLE app_settings ADD COLUMN auto_save_gallery INTEGER NOT NULL DEFAULT 0;`
+      );
+    }
+    await db.execAsync('PRAGMA user_version = 8;');
+  }
+
+  if (currentVersion < 9) {
+    const setCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(app_settings);');
+    if (!setCols.some((c) => c.name === 'ui_theme')) {
+      await db.execAsync(
+        `ALTER TABLE app_settings ADD COLUMN ui_theme TEXT NOT NULL DEFAULT 'liquid-glass';`
+      );
+    }
+    await db.execAsync('PRAGMA user_version = 9;');
+  }
+
+  if (currentVersion < 10) {
+    await db.execAsync(
+      `UPDATE app_settings SET ui_theme = 'liquid-glass' WHERE ui_theme = 'spatial-glass';`
+    );
+    await db.execAsync('PRAGMA user_version = 10;');
+  }
+
+  if (currentVersion < 11) {
+    const expCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(expenses);');
+    if (!expCols.some((c) => c.name === 'scrapbook_entry_id')) {
+      await db.execAsync(
+        `ALTER TABLE expenses ADD COLUMN scrapbook_entry_id TEXT REFERENCES scrapbook_entries(id) ON DELETE SET NULL;`
+      );
+    }
+    await db.execAsync('PRAGMA user_version = 11;');
+  }
 }
 
 export async function getDb(): Promise<SQLite.SQLiteDatabase> {

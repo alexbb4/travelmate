@@ -1,15 +1,22 @@
+import DateTimePicker, {
+  DateTimePickerAndroid,
+} from '@react-native-community/datetimepicker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ConfirmDialog, type ConfirmDialogState } from '@/components/ConfirmDialog';
+import { GlassSurface } from '@/components/GlassSurface';
+import { LiquidBackdrop } from '@/components/LiquidBackdrop';
 
 import {
   createReminderRecord,
@@ -19,9 +26,11 @@ import {
   listReminders,
   type ReminderRecord,
 } from '@/db/repository';
+import { toLocalDateKey } from '@/domain/tripInsights';
 import {
   cancelLocalReminder,
   scheduleLocalReminder,
+  type ReminderRepeatRule,
 } from '@/services/notifications';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { useResponsive } from '@/theme/responsive';
@@ -42,6 +51,11 @@ function nextWeekdayAt(targetDay: number, hour: number, minute: number): Date {
 }
 
 const PRESETS: PresetOption[] = [
+  {
+    id: '1hr',
+    label: 'In 1 Hour',
+    resolveDate: () => new Date(Date.now() + 60 * 60 * 1000),
+  },
   {
     id: 'tonight',
     label: 'Tonight 7:00 PM',
@@ -64,14 +78,16 @@ const PRESETS: PresetOption[] = [
   },
   {
     id: 'sat',
-    label: 'Sat 10:00 AM',
+    label: 'Weekend 10:00 AM',
     resolveDate: () => nextWeekdayAt(6, 10, 0),
   },
-  {
-    id: 'mon',
-    label: 'Next Mon 9:00 AM',
-    resolveDate: () => nextWeekdayAt(1, 9, 0),
-  },
+];
+
+const REPEAT_OPTIONS: { id: ReminderRepeatRule; label: string }[] = [
+  { id: 'once', label: 'Once' },
+  { id: 'daily', label: 'Daily' },
+  { id: 'weekly', label: 'Weekly' },
+  { id: 'monthly', label: 'Monthly' },
 ];
 
 export default function ReminderScreen() {
@@ -89,8 +105,11 @@ export default function ReminderScreen() {
   const [targetId] = useState(params.targetId ?? '');
   const [itemTitle, setItemTitle] = useState('Travelmate Reminder');
   const [itemSub, setItemSub] = useState('Tap to open item');
-  const [selectedPreset, setSelectedPreset] = useState<string>('sat');
-  const [repeatRule, setRepeatRule] = useState<'once' | 'weekly'>('once');
+  const [selectedPreset, setSelectedPreset] = useState<string>('tomorrow');
+  const [customDate, setCustomDate] = useState<Date>(() => PRESETS[2].resolveDate());
+  const [repeatRule, setRepeatRule] = useState<ReminderRepeatRule>('once');
+  const [priority, setPriority] = useState<'normal' | 'important'>('normal');
+  const [iosPickerMode, setIosPickerMode] = useState<'date' | 'time' | null>(null);
   const [existing, setExisting] = useState<ReminderRecord[]>([]);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
 
@@ -115,22 +134,98 @@ export default function ReminderScreen() {
       getTripById(targetId).then((t) => {
         if (t) {
           setItemTitle(`${t.emoji} Settle ${t.title}`);
-          setItemSub('Tap to review balances & send on WhatsApp');
+          setItemSub('Tap to review and settle trip balances');
         }
       });
     }
   }, [targetType, targetId]);
 
-  const activePreset = useMemo(
-    () => PRESETS.find((p) => p.id === selectedPreset) ?? PRESETS[2],
-    [selectedPreset]
-  );
+  const effectiveDate = useMemo(() => {
+    if (selectedPreset === 'custom') return customDate;
+    const preset = PRESETS.find((p) => p.id === selectedPreset);
+    return preset ? preset.resolveDate() : customDate;
+  }, [selectedPreset, customDate]);
+
+  const formattedWhen = useMemo(() => {
+    return effectiveDate.toLocaleString(undefined, {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  }, [effectiveDate]);
+
+  const applyPickedDatePart = (picked: Date) => {
+    setSelectedPreset('custom');
+    setCustomDate((prev) => {
+      const next = new Date(prev);
+      next.setFullYear(picked.getFullYear(), picked.getMonth(), picked.getDate());
+      return next;
+    });
+  };
+
+  const applyPickedTimePart = (picked: Date) => {
+    setSelectedPreset('custom');
+    setCustomDate((prev) => {
+      const next = new Date(prev);
+      next.setHours(picked.getHours(), picked.getMinutes(), 0, 0);
+      return next;
+    });
+  };
+
+  const openNativePicker = (mode: 'date' | 'time') => {
+    if (Platform.OS === 'android') {
+      DateTimePickerAndroid.open({
+        value: effectiveDate,
+        mode,
+        is24Hour: false,
+        minimumDate: mode === 'date' ? new Date() : undefined,
+        onChange: (event, selected) => {
+          if (event.type !== 'set' || !selected) return;
+          if (mode === 'date') applyPickedDatePart(selected);
+          else applyPickedTimePart(selected);
+        },
+      });
+      return;
+    }
+    if (Platform.OS === 'ios') {
+      setIosPickerMode((cur) => (cur === mode ? null : mode));
+    }
+  };
+
+  const formattedDateOnly = useMemo(() => {
+    return effectiveDate.toLocaleDateString(undefined, {
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  }, [effectiveDate]);
+
+  const formattedTimeOnly = useMemo(() => {
+    return effectiveDate.toLocaleTimeString(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  }, [effectiveDate]);
+
+  const webDateValue = useMemo(() => toLocalDateKey(effectiveDate), [effectiveDate]);
+  const webTimeValue = useMemo(() => {
+    const hh = String(effectiveDate.getHours()).padStart(2, '0');
+    const mm = String(effectiveDate.getMinutes()).padStart(2, '0');
+    return `${hh}:${mm}`;
+  }, [effectiveDate]);
 
   const handleSchedule = async () => {
-    const triggerDate = activePreset.resolveDate();
+    const triggerDate = new Date(effectiveDate);
+    if (triggerDate.getTime() <= Date.now() && repeatRule === 'once') {
+      triggerDate.setTime(Date.now() + 60 * 1000);
+    }
+    const cleanTitle = itemTitle.trim() || 'Travelmate Reminder';
     const notifTitle =
-      targetType === 'scrapbook' ? `⏰ ${itemTitle}` : `⏰ ${itemTitle}`;
-    const notifBody = itemSub;
+      priority === 'important' ? `⚡ ${cleanTitle}` : `⏰ ${cleanTitle}`;
+    const notifBody = itemSub.trim() || 'Tap to open in Travelmate';
 
     const notificationId = await scheduleLocalReminder({
       title: notifTitle,
@@ -144,13 +239,13 @@ export default function ReminderScreen() {
     if (!notificationId) {
       setConfirmDialog({
         title: 'Notification Permission Needed',
-        message: 'Enable notifications in Android Settings so reminders can fire.',
+        message: 'Enable notifications in device settings to receive reminders.',
         hideCancel: true,
       });
       return;
     }
 
-    await createReminderRecord({
+    const created = await createReminderRecord({
       targetType,
       targetId: targetId || 'home',
       notificationId,
@@ -159,10 +254,11 @@ export default function ReminderScreen() {
       title: notifTitle,
       body: notifBody,
     });
+    setExisting((prev) => [created, ...prev]);
 
     setConfirmDialog({
       title: 'Reminder Scheduled',
-      message: `${activePreset.label} (${repeatRule})`,
+      message: `${formattedWhen} (${repeatRule})`,
       confirmLabel: 'Done',
       hideCancel: true,
       onConfirm: () => router.back(),
@@ -177,14 +273,14 @@ export default function ReminderScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: palette.bg }]}>
+      <LiquidBackdrop />
       <View style={[styles.topBar, boundStyle, { paddingHorizontal: horizontalPadding }]}>
-        <Pressable
-          onPress={() => router.back()}
-          style={[styles.pillBtn, { backgroundColor: palette.tile }]}
-        >
-          <Text style={[styles.pillBtnText, { color: palette.ink }]}>← Back</Text>
+        <Pressable onPress={() => router.back()}>
+          <GlassSurface borderRadius={999} style={styles.pillBtn}>
+            <Text style={[styles.pillBtnText, { color: palette.ink }]}>← Back</Text>
+          </GlassSurface>
         </Pressable>
-        <Text style={[styles.headerTitle, { color: palette.ink }]}>Item Reminder</Text>
+        <Text style={[styles.headerTitle, { color: palette.ink }]}>Reminder</Text>
         <Pressable
           onPress={handleSchedule}
           style={[styles.pillBtn, { backgroundColor: palette.accent }]}
@@ -241,45 +337,63 @@ export default function ReminderScreen() {
           </Pressable>
         </View>
 
-        {/* Target Preview Card */}
-        <View
-          style={[
-            styles.targetCard,
-            { backgroundColor: palette.card, borderColor: palette.border },
-          ]}
-        >
-          <View
-            style={[
-              styles.targetIcon,
-              {
-                backgroundColor:
-                  targetType === 'scrapbook'
-                    ? palette.warmSoft
-                    : palette.accentSoft,
-              },
-            ]}
-          >
-            <Text style={{ fontSize: 22 }}>
-              {targetType === 'scrapbook' ? '📷' : '🌴'}
-            </Text>
+        {/* Editable Title & Note Card */}
+        <GlassSurface variant="card" borderRadius={18} style={styles.card}>
+          <Text style={[styles.sectionLabel, { color: palette.muted }]}>
+            REMINDER DETAILS
+          </Text>
+          <View style={styles.inputRow}>
+            <View
+              style={[
+                styles.targetIcon,
+                {
+                  backgroundColor:
+                    targetType === 'scrapbook'
+                      ? palette.warmSoft
+                      : palette.accentSoft,
+                },
+              ]}
+            >
+              <Text style={{ fontSize: 22 }}>
+                {targetType === 'scrapbook' ? '📷' : '🌴'}
+              </Text>
+            </View>
+            <View style={{ flex: 1, gap: 6 }}>
+              <TextInput
+                value={itemTitle}
+                onChangeText={setItemTitle}
+                placeholder="Reminder title..."
+                placeholderTextColor={palette.muted}
+                style={[
+                  styles.titleInput,
+                  {
+                    color: palette.ink,
+                    backgroundColor: palette.tile,
+                    borderColor: palette.border,
+                  },
+                ]}
+              />
+              <TextInput
+                value={itemSub}
+                onChangeText={setItemSub}
+                placeholder="Optional note..."
+                placeholderTextColor={palette.muted}
+                multiline
+                style={[
+                  styles.noteInput,
+                  {
+                    color: palette.sub,
+                    backgroundColor: palette.tile,
+                    borderColor: palette.border,
+                  },
+                ]}
+              />
+            </View>
           </View>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text style={[styles.targetTitle, { color: palette.ink }]} numberOfLines={1}>
-              {itemTitle}
-            </Text>
-            <Text style={[styles.targetSub, { color: palette.sub }]} numberOfLines={1}>
-              {itemSub}
-            </Text>
-          </View>
-        </View>
+        </GlassSurface>
 
-        {/* Time Presets */}
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: palette.card, borderColor: palette.border },
-          ]}
-        >
+        {/* Time Presets + Custom Date/Time Stepper */}
+        <GlassSurface variant="card" borderRadius={18} style={styles.card}>
           <Text style={[styles.sectionLabel, { color: palette.muted }]}>
             WHEN TO REMIND
           </Text>
@@ -289,7 +403,10 @@ export default function ReminderScreen() {
               return (
                 <Pressable
                   key={p.id}
-                  onPress={() => setSelectedPreset(p.id)}
+                  onPress={() => {
+                    setSelectedPreset(p.id);
+                    setCustomDate(p.resolveDate());
+                  }}
                   style={[
                     styles.presetBtn,
                     {
@@ -311,6 +428,128 @@ export default function ReminderScreen() {
             })}
           </View>
 
+          {/* Native Date & Time Picker Cards */}
+          {Platform.OS === 'web' ? (
+            <View style={styles.pickerPairRow}>
+              <View
+                style={[
+                  styles.pickerTile,
+                  {
+                    backgroundColor: palette.tile,
+                    borderColor: selectedPreset === 'custom' ? palette.warm : palette.border,
+                  },
+                ]}
+              >
+                <Text style={[styles.pickerTileLabel, { color: palette.muted }]}>📅 DATE</Text>
+                {React.createElement('input', {
+                  type: 'date',
+                  value: webDateValue,
+                  min: toLocalDateKey(),
+                  onChange: (e: any) => {
+                    const val = e?.target?.value;
+                    if (!val) return;
+                    const [y, m, d] = val.split('-').map(Number);
+                    if (y && m && d) applyPickedDatePart(new Date(y, m - 1, d));
+                  },
+                  style: {
+                    backgroundColor: 'transparent',
+                    color: palette.ink,
+                    border: 'none',
+                    fontSize: 13,
+                    fontWeight: 800,
+                    outline: 'none',
+                    width: '100%',
+                  },
+                })}
+              </View>
+              <View
+                style={[
+                  styles.pickerTile,
+                  {
+                    backgroundColor: palette.tile,
+                    borderColor: selectedPreset === 'custom' ? palette.warm : palette.border,
+                  },
+                ]}
+              >
+                <Text style={[styles.pickerTileLabel, { color: palette.muted }]}>🕒 TIME</Text>
+                {React.createElement('input', {
+                  type: 'time',
+                  value: webTimeValue,
+                  onChange: (e: any) => {
+                    const val = e?.target?.value;
+                    if (!val) return;
+                    const [hh, mm] = val.split(':').map(Number);
+                    if (Number.isFinite(hh) && Number.isFinite(mm)) {
+                      const d = new Date(effectiveDate);
+                      d.setHours(hh, mm, 0, 0);
+                      applyPickedTimePart(d);
+                    }
+                  },
+                  style: {
+                    backgroundColor: 'transparent',
+                    color: palette.ink,
+                    border: 'none',
+                    fontSize: 13,
+                    fontWeight: 800,
+                    outline: 'none',
+                    width: '100%',
+                  },
+                })}
+              </View>
+            </View>
+          ) : (
+            <View style={styles.pickerPairRow}>
+              <Pressable
+                onPress={() => openNativePicker('date')}
+                style={[
+                  styles.pickerTile,
+                  {
+                    backgroundColor: palette.tile,
+                    borderColor: selectedPreset === 'custom' ? palette.warm : palette.border,
+                  },
+                ]}
+              >
+                <Text style={[styles.pickerTileLabel, { color: palette.muted }]}>📅 DATE</Text>
+                <Text style={[styles.pickerTileValue, { color: palette.ink }]}>
+                  {formattedDateOnly} ▾
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => openNativePicker('time')}
+                style={[
+                  styles.pickerTile,
+                  {
+                    backgroundColor: palette.tile,
+                    borderColor: selectedPreset === 'custom' ? palette.warm : palette.border,
+                  },
+                ]}
+              >
+                <Text style={[styles.pickerTileLabel, { color: palette.muted }]}>🕒 TIME</Text>
+                <Text style={[styles.pickerTileValue, { color: palette.ink }]}>
+                  {formattedTimeOnly} ▾
+                </Text>
+              </Pressable>
+            </View>
+          )}
+
+          {Platform.OS === 'ios' && iosPickerMode ? (
+            <View style={[styles.customBox, { backgroundColor: palette.tile, borderColor: palette.border }]}>
+              <DateTimePicker
+                value={effectiveDate}
+                mode={iosPickerMode}
+                display="spinner"
+                minimumDate={iosPickerMode === 'date' ? new Date() : undefined}
+                onChange={(_, selected) => {
+                  if (!selected) return;
+                  if (iosPickerMode === 'date') applyPickedDatePart(selected);
+                  else applyPickedTimePart(selected);
+                }}
+              />
+            </View>
+          ) : null}
+
+          {/* Repeat Frequency */}
           <View
             style={[
               styles.repeatRow,
@@ -319,12 +558,12 @@ export default function ReminderScreen() {
           >
             <Text style={[styles.repeatLabel, { color: palette.sub }]}>Repeat</Text>
             <View style={styles.repeatBtns}>
-              {(['once', 'weekly'] as const).map((r) => {
-                const active = repeatRule === r;
+              {REPEAT_OPTIONS.map((r) => {
+                const active = repeatRule === r.id;
                 return (
                   <Pressable
-                    key={r}
-                    onPress={() => setRepeatRule(r)}
+                    key={r.id}
+                    onPress={() => setRepeatRule(r.id)}
                     style={[
                       styles.repeatChip,
                       {
@@ -338,24 +577,60 @@ export default function ReminderScreen() {
                         { color: active ? palette.bg : palette.sub },
                       ]}
                     >
-                      {r === 'once' ? 'Once' : 'Weekly'}
+                      {r.label}
                     </Text>
                   </Pressable>
                 );
               })}
             </View>
           </View>
-        </View>
 
-        {/* Android Notification Preview */}
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: palette.card, borderColor: palette.border },
-          ]}
-        >
+          {/* Priority Toggle */}
+          <View
+            style={[
+              styles.repeatRow,
+              { backgroundColor: palette.tile, borderColor: palette.border },
+            ]}
+          >
+            <Text style={[styles.repeatLabel, { color: palette.sub }]}>Priority</Text>
+            <View style={styles.repeatBtns}>
+              {(
+                [
+                  { id: 'normal', label: '🔔 Normal' },
+                  { id: 'important', label: '⚡ Important' },
+                ] as const
+              ).map((p) => {
+                const active = priority === p.id;
+                return (
+                  <Pressable
+                    key={p.id}
+                    onPress={() => setPriority(p.id)}
+                    style={[
+                      styles.repeatChip,
+                      {
+                        backgroundColor: active ? palette.warm : palette.card,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.repeatChipText,
+                        { color: active ? '#141413' : palette.sub },
+                      ]}
+                    >
+                      {p.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        </GlassSurface>
+
+        {/* Notification Preview */}
+        <GlassSurface variant="card" borderRadius={18} style={styles.card}>
           <Text style={[styles.sectionLabel, { color: palette.muted }]}>
-            ANDROID NOTIFICATION PREVIEW
+            NOTIFICATION PREVIEW
           </Text>
           <View
             style={[
@@ -365,27 +640,24 @@ export default function ReminderScreen() {
           >
             <View style={styles.notifTop}>
               <Text style={[styles.notifApp, { color: palette.accent }]}>
-                Travelmate • {activePreset.label}
+                Travelmate • {formattedWhen}
               </Text>
               <Text style={[styles.notifRepeat, { color: palette.muted }]}>
-                {repeatRule === 'once' ? 'Once' : 'Weekly'}
+                {repeatRule.toUpperCase()}
               </Text>
             </View>
             <Text style={[styles.notifTitle, { color: palette.ink }]}>
-              ⏰ {itemTitle}
+              {priority === 'important' ? '⚡' : '⏰'} {itemTitle || 'Travelmate Reminder'}
             </Text>
-            <Text style={[styles.notifBody, { color: palette.sub }]}>{itemSub}</Text>
+            <Text style={[styles.notifBody, { color: palette.sub }]}>
+              {itemSub || 'Tap to open in Travelmate'}
+            </Text>
           </View>
-        </View>
+        </GlassSurface>
 
         {/* Existing Scheduled Reminders */}
         {existing.length > 0 ? (
-          <View
-            style={[
-              styles.card,
-              { backgroundColor: palette.card, borderColor: palette.border },
-            ]}
-          >
+          <GlassSurface variant="card" borderRadius={18} style={styles.card}>
             <Text style={[styles.sectionLabel, { color: palette.muted }]}>
               SCHEDULED ({existing.length})
             </Text>
@@ -415,14 +687,16 @@ export default function ReminderScreen() {
                 </Pressable>
               </View>
             ))}
-          </View>
+          </GlassSurface>
         ) : null}
       </ScrollView>
 
-      <View
+      <GlassSurface
+        variant="dock"
+        borderRadius={0}
         style={[
           styles.bottomBar,
-          { backgroundColor: palette.card, borderTopColor: palette.border },
+          { borderLeftWidth: 0, borderRightWidth: 0, borderBottomWidth: 0 },
         ]}
       >
         <Pressable
@@ -430,10 +704,10 @@ export default function ReminderScreen() {
           style={[styles.scheduleBtn, { backgroundColor: palette.warm }]}
         >
           <Text style={styles.scheduleText}>
-            ⏰ Schedule Reminder ({activePreset.label})
+            ⏰ Schedule Reminder ({formattedWhen})
           </Text>
         </Pressable>
-      </View>
+      </GlassSurface>
 
       <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
     </SafeAreaView>
@@ -449,15 +723,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  pillBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: RADII.pill },
-  pillBtnText: { fontSize: 12, fontWeight: '800' },
+  pillBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12 },
+  pillBtnText: { fontSize: 12, fontWeight: '700' },
   headerTitle: { fontSize: 15, fontWeight: '800' },
   scroll: { padding: 16, gap: 12 },
-  switcher: { flexDirection: 'row', padding: 4, borderRadius: 16, gap: 4 },
-  switchItem: { flex: 1, paddingVertical: 8, borderRadius: 12, alignItems: 'center' },
+  switcher: { flexDirection: 'row', padding: 4, borderRadius: 14, gap: 4 },
+  switchItem: { flex: 1, paddingVertical: 8, borderRadius: 10, alignItems: 'center' },
   switchText: { fontSize: 12, fontWeight: '700' },
   targetCard: {
-    borderRadius: RADII.card,
+    borderRadius: 18,
     borderWidth: 1,
     padding: 12,
     flexDirection: 'row',
@@ -471,8 +745,68 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  targetTitle: { fontSize: 14, fontWeight: '800' },
-  targetSub: { fontSize: 12 },
+  inputRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  titleInput: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  noteInput: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 12.5,
+    minHeight: 46,
+    textAlignVertical: 'top',
+  },
+  customBox: {
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    gap: 10,
+  },
+  customHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  customValue: { fontSize: 12, fontWeight: '800' },
+  stepperGrid: { flexDirection: 'row', gap: 8 },
+  stepperCol: { flex: 1, gap: 4 },
+  stepperTitle: { fontSize: 10.5, fontWeight: '700', textAlign: 'center' },
+  stepperRow: { flexDirection: 'row', gap: 4 },
+  stepBtn: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  stepBtnText: { fontSize: 11, fontWeight: '800' },
+  timeChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 },
+  timeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  pickerPairRow: { flexDirection: 'row', gap: 10 },
+  pickerTile: {
+    flex: 1,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 4,
+  },
+  pickerTileLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
+  pickerTileValue: { fontSize: 13, fontWeight: '800' },
+  timeCell: {
+    width: '15%',
+    flexGrow: 1,
+    paddingVertical: 8,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
   card: { borderRadius: RADII.card, borderWidth: 1, padding: 14, gap: 10 },
   sectionLabel: { fontSize: 11, fontWeight: '800', letterSpacing: 0.6 },
   presetGrid: {

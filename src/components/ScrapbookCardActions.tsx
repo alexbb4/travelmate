@@ -1,6 +1,7 @@
 import React from 'react';
 import { Image, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { GlassSurface } from '@/components/GlassSurface';
 import type { ScrapbookEntry } from '@/db/repository';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { RADII } from '@/theme/tokens';
@@ -40,14 +41,14 @@ export function ScrapbookCardActions({
     },
     {
       icon: '✏️',
-      label: 'Edit Markups & Notes',
+      label: 'Edit Photo & Notes',
       bg: palette.tile,
       color: palette.ink,
       onPress: () => onEditMarkup(entry),
     },
     {
       icon: '📤',
-      label: 'Share Postcard (IG / WA)',
+      label: 'Share Postcard',
       bg: palette.tile,
       color: palette.ink,
       onPress: () => onSharePostcard(entry),
@@ -61,7 +62,7 @@ export function ScrapbookCardActions({
     },
     {
       icon: '🗑️',
-      label: 'Delete Snap',
+      label: 'Delete Memory',
       bg: palette.dangerSoft,
       color: palette.danger,
       onPress: () => onDelete(entry),
@@ -70,14 +71,15 @@ export function ScrapbookCardActions({
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable
-          style={[
-            styles.sheet,
-            { backgroundColor: palette.card, borderColor: palette.border },
-          ]}
-          onPress={(e) => e.stopPropagation()}
-        >
+      <Pressable
+        style={[
+          styles.backdrop,
+          { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.20)' : 'rgba(0,0,0,0.52)' },
+        ]}
+        onPress={onClose}
+      >
+        <Pressable onPress={(e) => e.stopPropagation()}>
+          <GlassSurface variant="card" borderRadius={24} style={styles.sheet}>
           <View style={[styles.handle, { backgroundColor: palette.border }]} />
 
           <View style={styles.previewRow}>
@@ -112,6 +114,7 @@ export function ScrapbookCardActions({
               </Pressable>
             ))}
           </View>
+          </GlassSurface>
         </Pressable>
       </Pressable>
     </Modal>

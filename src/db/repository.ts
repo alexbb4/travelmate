@@ -8,15 +8,17 @@ import {
   type AddMemberStrategy,
   type RemoveMemberStrategy,
 } from '../domain/tripReconcile';
-import type { ThemeMode } from '../theme/tokens';
+import type { ThemeMode, UiThemeId } from '../theme/tokens';
 import { AVATAR_COLORS } from '../theme/tokens';
 
 export interface AppSettings {
   themeMode: ThemeMode;
+  uiTheme: UiThemeId;
   defaultCurrency: string;
   ownerPersonId: string;
   scrapbookViewMode: ScrapbookViewMode;
   onboardingCompleted: boolean;
+  autoSaveGallery: boolean;
 }
 
 export interface Person {
@@ -37,6 +39,7 @@ export interface Trip {
   startDate: string | null;
   endDate: string | null;
   defaultCurrency: string;
+  budgetCapMinor: number | null;
   createdAt: string;
 }
 
@@ -51,6 +54,39 @@ export interface ScrapbookEntry {
   mediaJson: string | null;
   audioUri: string | null;
   audioDurationSec: number | null;
+  isFavorite: boolean;
+  vibeTag: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  createdAt: string;
+}
+
+export interface TripPackingItem {
+  id: string;
+  tripId: string;
+  label: string;
+  isPacked: boolean;
+  createdAt: string;
+}
+
+export interface TripItineraryItem {
+  id: string;
+  tripId: string;
+  dayNumber: number;
+  timeLabel: string;
+  title: string;
+  note: string | null;
+  isDone: boolean;
+  createdAt: string;
+}
+
+export interface TripDoc {
+  id: string;
+  tripId: string;
+  title: string;
+  docType: string;
+  referenceCode: string | null;
+  fileUri: string;
   createdAt: string;
 }
 
@@ -60,7 +96,7 @@ export interface ReminderRecord {
   targetId: string;
   notificationId: string | null;
   triggerAt: string;
-  repeatRule: 'once' | 'weekly';
+  repeatRule: 'once' | 'daily' | 'weekly' | 'monthly';
   title: string;
   body: string;
   createdAt: string;
@@ -76,20 +112,24 @@ export async function getAppSettings(): Promise<AppSettings> {
   const db = await getDb();
   const row = await db.getFirstAsync<{
     theme_mode: ThemeMode;
+    ui_theme: UiThemeId | null;
     default_currency: string;
     owner_person_id: string;
     scrapbook_view_mode: ScrapbookViewMode;
     onboarding_completed: number;
+    auto_save_gallery: number;
   }>(
-    'SELECT theme_mode, default_currency, owner_person_id, scrapbook_view_mode, onboarding_completed FROM app_settings WHERE id = 1'
+    'SELECT theme_mode, ui_theme, default_currency, owner_person_id, scrapbook_view_mode, onboarding_completed, auto_save_gallery FROM app_settings WHERE id = 1'
   );
 
   return {
     themeMode: row?.theme_mode ?? 'system',
+    uiTheme: row?.ui_theme ?? 'liquid-glass',
     defaultCurrency: row?.default_currency ?? 'INR',
     ownerPersonId: row?.owner_person_id ?? 'self',
     scrapbookViewMode: row?.scrapbook_view_mode ?? 'masonry',
     onboardingCompleted: (row?.onboarding_completed ?? 0) === 1,
+    autoSaveGallery: (row?.auto_save_gallery ?? 0) === 1,
   };
 }
 
@@ -98,14 +138,16 @@ export async function updateAppSettings(patch: Partial<AppSettings>): Promise<vo
   const current = await getAppSettings();
   await db.runAsync(
     `UPDATE app_settings
-     SET theme_mode = ?, default_currency = ?, owner_person_id = ?, scrapbook_view_mode = ?, onboarding_completed = ?
+     SET theme_mode = ?, ui_theme = ?, default_currency = ?, owner_person_id = ?, scrapbook_view_mode = ?, onboarding_completed = ?, auto_save_gallery = ?
      WHERE id = 1`,
     [
       patch.themeMode ?? current.themeMode,
+      patch.uiTheme ?? current.uiTheme,
       patch.defaultCurrency ?? current.defaultCurrency,
       patch.ownerPersonId ?? current.ownerPersonId,
       patch.scrapbookViewMode ?? current.scrapbookViewMode,
       (patch.onboardingCompleted ?? current.onboardingCompleted) ? 1 : 0,
+      (patch.autoSaveGallery ?? current.autoSaveGallery) ? 1 : 0,
     ]
   );
 }
@@ -222,6 +264,7 @@ export async function listTrips(): Promise<Trip[]> {
     start_date: string | null;
     end_date: string | null;
     default_currency: string;
+    budget_cap_minor: number | null;
     created_at: string;
   }>('SELECT * FROM trips ORDER BY created_at DESC');
 
@@ -232,6 +275,7 @@ export async function listTrips(): Promise<Trip[]> {
     startDate: r.start_date,
     endDate: r.end_date,
     defaultCurrency: r.default_currency,
+    budgetCapMinor: r.budget_cap_minor ?? null,
     createdAt: r.created_at,
   }));
 }
@@ -245,6 +289,7 @@ export async function getTripById(tripId: string): Promise<Trip | null> {
     start_date: string | null;
     end_date: string | null;
     default_currency: string;
+    budget_cap_minor: number | null;
     created_at: string;
   }>('SELECT * FROM trips WHERE id = ?', [tripId]);
 
@@ -256,6 +301,7 @@ export async function getTripById(tripId: string): Promise<Trip | null> {
     startDate: r.start_date,
     endDate: r.end_date,
     defaultCurrency: r.default_currency,
+    budgetCapMinor: r.budget_cap_minor ?? null,
     createdAt: r.created_at,
   };
 }
@@ -297,6 +343,7 @@ export async function createTrip(input: {
   startDate?: string | null;
   endDate?: string | null;
   defaultCurrency: string;
+  budgetCapMinor?: number | null;
   memberIds: string[];
 }): Promise<Trip> {
   const db = await getDb();
@@ -307,6 +354,7 @@ export async function createTrip(input: {
     startDate: input.startDate?.trim() || null,
     endDate: input.endDate?.trim() || null,
     defaultCurrency: input.defaultCurrency.toUpperCase(),
+    budgetCapMinor: input.budgetCapMinor ?? null,
     createdAt: new Date().toISOString(),
   };
 
@@ -314,8 +362,8 @@ export async function createTrip(input: {
 
   await db.withTransactionAsync(async () => {
     await db.runAsync(
-      `INSERT INTO trips (id, title, emoji, start_date, end_date, default_currency, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO trips (id, title, emoji, start_date, end_date, default_currency, budget_cap_minor, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         trip.id,
         trip.title,
@@ -323,6 +371,7 @@ export async function createTrip(input: {
         trip.startDate,
         trip.endDate,
         trip.defaultCurrency,
+        trip.budgetCapMinor,
         trip.createdAt,
       ]
     );
@@ -360,17 +409,19 @@ export async function updateTrip(
     startDate?: string | null;
     endDate?: string | null;
     defaultCurrency: string;
+    budgetCapMinor?: number | null;
   }
 ): Promise<void> {
   const db = await getDb();
   await db.runAsync(
-    `UPDATE trips SET title = ?, emoji = ?, start_date = ?, end_date = ?, default_currency = ? WHERE id = ?`,
+    `UPDATE trips SET title = ?, emoji = ?, start_date = ?, end_date = ?, default_currency = ?, budget_cap_minor = ? WHERE id = ?`,
     [
       patch.title.trim(),
       patch.emoji?.trim() || '🧳',
       patch.startDate?.trim() || null,
       patch.endDate?.trim() || null,
       patch.defaultCurrency.toUpperCase(),
+      patch.budgetCapMinor ?? null,
       tripId,
     ]
   );
@@ -448,6 +499,7 @@ export async function listTripExpenses(tripId: string): Promise<ExpenseRecord[]>
     paid_by_person_id: string;
     split_mode: SplitMode;
     receipt_uri: string | null;
+    scrapbook_entry_id: string | null;
     created_at: string;
   }>(`SELECT * FROM expenses WHERE trip_id = ? ORDER BY created_at DESC`, [tripId]);
 
@@ -486,9 +538,83 @@ export async function listTripExpenses(tripId: string): Promise<ExpenseRecord[]>
     paidByPersonId: e.paid_by_person_id,
     splitMode: e.split_mode,
     receiptUri: e.receipt_uri ?? null,
+    scrapbookEntryId: e.scrapbook_entry_id ?? null,
     createdAt: e.created_at,
     splits: splitsByExpense.get(e.id) ?? [],
   }));
+}
+
+/** Paginated SQLite query for Trip Expenses history (LIMIT + OFFSET). */
+export async function listTripExpensesPage(
+  tripId: string,
+  limit = 25,
+  offset = 0
+): Promise<{ items: ExpenseRecord[]; total: number }> {
+  const db = await getDb();
+  const countRow = await db.getFirstAsync<{ total: number }>(
+    'SELECT COUNT(*) as total FROM expenses WHERE trip_id = ?',
+    [tripId]
+  );
+  const expRows = await db.getAllAsync<{
+    id: string;
+    trip_id: string;
+    title: string;
+    category: string;
+    amount_minor: number;
+    currency_code: string;
+    paid_by_person_id: string;
+    split_mode: SplitMode;
+    receipt_uri: string | null;
+    scrapbook_entry_id: string | null;
+    created_at: string;
+  }>(
+    `SELECT * FROM expenses WHERE trip_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+    [tripId, Math.max(1, limit), Math.max(0, offset)]
+  );
+
+  if (expRows.length === 0) {
+    return { items: [], total: countRow?.total ?? 0 };
+  }
+
+  const placeholders = expRows.map(() => '?').join(',');
+  const splitRows = await db.getAllAsync<{
+    expense_id: string;
+    person_id: string;
+    share_minor: number;
+    percentage_bp: number | null;
+  }>(
+    `SELECT * FROM expense_splits WHERE expense_id IN (${placeholders})`,
+    expRows.map((e) => e.id)
+  );
+
+  const splitsByExpense = new Map<string, ExpenseSplitRecord[]>();
+  for (const s of splitRows) {
+    const arr = splitsByExpense.get(s.expense_id) ?? [];
+    arr.push({
+      personId: s.person_id,
+      shareMinor: s.share_minor,
+      percentageBp: s.percentage_bp,
+    });
+    splitsByExpense.set(s.expense_id, arr);
+  }
+
+  return {
+    total: countRow?.total ?? expRows.length,
+    items: expRows.map((e) => ({
+      id: e.id,
+      tripId: e.trip_id,
+      title: e.title,
+      category: e.category,
+      amountMinor: e.amount_minor,
+      currencyCode: e.currency_code,
+      paidByPersonId: e.paid_by_person_id,
+      splitMode: e.split_mode,
+      receiptUri: e.receipt_uri ?? null,
+      scrapbookEntryId: e.scrapbook_entry_id ?? null,
+      createdAt: e.created_at,
+      splits: splitsByExpense.get(e.id) ?? [],
+    })),
+  };
 }
 
 export async function createExpense(input: {
@@ -500,6 +626,7 @@ export async function createExpense(input: {
   paidByPersonId: string;
   splitMode: SplitMode;
   receiptUri?: string | null;
+  scrapbookEntryId?: string | null;
   splits: ExpenseSplitRecord[];
 }): Promise<ExpenseRecord> {
   const db = await getDb();
@@ -513,14 +640,15 @@ export async function createExpense(input: {
     paidByPersonId: input.paidByPersonId,
     splitMode: input.splitMode,
     receiptUri: input.receiptUri ?? null,
+    scrapbookEntryId: input.scrapbookEntryId ?? null,
     createdAt: new Date().toISOString(),
     splits: input.splits,
   };
 
   await db.withTransactionAsync(async () => {
     await db.runAsync(
-      `INSERT INTO expenses (id, trip_id, title, category, amount_minor, currency_code, paid_by_person_id, split_mode, receipt_uri, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO expenses (id, trip_id, title, category, amount_minor, currency_code, paid_by_person_id, split_mode, receipt_uri, scrapbook_entry_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         expense.id,
         expense.tripId,
@@ -531,6 +659,7 @@ export async function createExpense(input: {
         expense.paidByPersonId,
         expense.splitMode,
         expense.receiptUri ?? null,
+        expense.scrapbookEntryId ?? null,
         expense.createdAt,
       ]
     );
@@ -559,6 +688,7 @@ export async function getExpenseById(expenseId: string): Promise<ExpenseRecord |
     paid_by_person_id: string;
     split_mode: SplitMode;
     receipt_uri: string | null;
+    scrapbook_entry_id: string | null;
     created_at: string;
   }>(`SELECT * FROM expenses WHERE id = ?`, [expenseId]);
 
@@ -581,6 +711,7 @@ export async function getExpenseById(expenseId: string): Promise<ExpenseRecord |
     paidByPersonId: e.paid_by_person_id,
     splitMode: e.split_mode,
     receiptUri: e.receipt_uri ?? null,
+    scrapbookEntryId: e.scrapbook_entry_id ?? null,
     createdAt: e.created_at,
     splits: splitRows.map((s) => ({
       personId: s.person_id,
@@ -601,6 +732,7 @@ export async function updateExpense(
     paidByPersonId: string;
     splitMode: SplitMode;
     receiptUri?: string | null;
+    scrapbookEntryId?: string | null;
     splits: ExpenseSplitRecord[];
   }
 ): Promise<void> {
@@ -608,7 +740,7 @@ export async function updateExpense(
   await db.withTransactionAsync(async () => {
     await db.runAsync(
       `UPDATE expenses
-       SET trip_id = ?, title = ?, category = ?, amount_minor = ?, currency_code = ?, paid_by_person_id = ?, split_mode = ?, receipt_uri = ?
+       SET trip_id = ?, title = ?, category = ?, amount_minor = ?, currency_code = ?, paid_by_person_id = ?, split_mode = ?, receipt_uri = ?, scrapbook_entry_id = COALESCE(?, scrapbook_entry_id)
        WHERE id = ?`,
       [
         input.tripId,
@@ -619,6 +751,7 @@ export async function updateExpense(
         input.paidByPersonId,
         input.splitMode,
         input.receiptUri ?? null,
+        input.scrapbookEntryId ?? null,
         expenseId,
       ]
     );
@@ -637,6 +770,29 @@ export async function updateExpense(
 export async function deleteExpense(expenseId: string): Promise<void> {
   const db = await getDb();
   await db.runAsync(`DELETE FROM expenses WHERE id = ?`, [expenseId]);
+}
+
+export async function getLinkedExpenseForScrapbook(
+  scrapbookEntryId: string
+): Promise<ExpenseRecord | null> {
+  const db = await getDb();
+  const row = await db.getFirstAsync<{ id: string }>(
+    `SELECT id FROM expenses WHERE scrapbook_entry_id = ? ORDER BY created_at DESC LIMIT 1`,
+    [scrapbookEntryId]
+  );
+  if (!row) return null;
+  return getExpenseById(row.id);
+}
+
+export async function linkExpenseToScrapbook(
+  expenseId: string,
+  scrapbookEntryId: string | null
+): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(`UPDATE expenses SET scrapbook_entry_id = ? WHERE id = ?`, [
+    scrapbookEntryId,
+    expenseId,
+  ]);
 }
 
 // --- Settlements ("Mark Paid") ---
@@ -733,6 +889,10 @@ export async function listScrapbookEntries(tripId?: string | null): Promise<Scra
     media_json: string | null;
     audio_uri: string | null;
     audio_duration_sec: number | null;
+    is_favorite: number | null;
+    vibe_tag: string | null;
+    latitude: number | null;
+    longitude: number | null;
     created_at: string;
   }>(query, params);
 
@@ -747,8 +907,242 @@ export async function listScrapbookEntries(tripId?: string | null): Promise<Scra
     mediaJson: r.media_json ?? null,
     audioUri: r.audio_uri ?? null,
     audioDurationSec: r.audio_duration_sec ?? null,
+    isFavorite: (r.is_favorite ?? 0) === 1,
+    vibeTag: r.vibe_tag ?? null,
+    latitude: r.latitude ?? null,
+    longitude: r.longitude ?? null,
     createdAt: r.created_at,
   }));
+}
+
+export interface ScrapbookPageQuery {
+  limit?: number;
+  offset?: number;
+  tripId?: string | null;
+  favoritesOnly?: boolean;
+  vibeTag?: string | null;
+  search?: string;
+  fromIso?: string | null;
+  toIso?: string | null;
+}
+
+function buildScrapbookWhereClause(q: ScrapbookPageQuery): {
+  whereSql: string;
+  params: (string | number)[];
+} {
+  const clauses: string[] = [];
+  const params: (string | number)[] = [];
+
+  if (q.tripId === 'everyday') {
+    clauses.push('trip_id IS NULL');
+  } else if (q.tripId && q.tripId !== 'all') {
+    clauses.push('trip_id = ?');
+    params.push(q.tripId);
+  }
+  if (q.favoritesOnly) {
+    clauses.push('is_favorite = 1');
+  }
+  if (q.vibeTag) {
+    clauses.push('vibe_tag = ?');
+    params.push(q.vibeTag);
+  }
+  if (q.fromIso) {
+    clauses.push('created_at >= ?');
+    params.push(q.fromIso);
+  }
+  if (q.toIso) {
+    clauses.push('created_at <= ?');
+    params.push(q.toIso);
+  }
+  const trimmed = q.search?.trim().toLowerCase();
+  if (trimmed) {
+    const like = `%${trimmed}%`;
+    clauses.push(
+      '(LOWER(title) LIKE ? OR LOWER(COALESCE(caption, \'\')) LIKE ? OR LOWER(COALESCE(location_label, \'\')) LIKE ?)'
+    );
+    params.push(like, like, like);
+  }
+
+  return {
+    whereSql: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '',
+    params,
+  };
+}
+
+/** Paginated SQLite query for Scrapbook memories (LIMIT + OFFSET). */
+export async function listScrapbookEntriesPage(
+  query: ScrapbookPageQuery = {}
+): Promise<{ items: ScrapbookEntry[]; total: number }> {
+  const db = await getDb();
+  const limit = Math.max(1, query.limit ?? 24);
+  const offset = Math.max(0, query.offset ?? 0);
+  const { whereSql, params } = buildScrapbookWhereClause(query);
+
+  const countRow = await db.getFirstAsync<{ total: number }>(
+    `SELECT COUNT(*) as total FROM scrapbook_entries ${whereSql}`,
+    params
+  );
+  const rows = await db.getAllAsync<{
+    id: string;
+    trip_id: string | null;
+    image_uri: string;
+    title: string;
+    caption: string | null;
+    location_label: string | null;
+    markups_json: string;
+    media_json: string | null;
+    audio_uri: string | null;
+    audio_duration_sec: number | null;
+    is_favorite: number | null;
+    vibe_tag: string | null;
+    latitude: number | null;
+    longitude: number | null;
+    created_at: string;
+  }>(
+    `SELECT * FROM scrapbook_entries ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+    [...params, limit, offset]
+  );
+
+  return {
+    total: countRow?.total ?? rows.length,
+    items: rows.map((r) => ({
+      id: r.id,
+      tripId: r.trip_id,
+      imageUri: r.image_uri,
+      title: r.title,
+      caption: r.caption,
+      locationLabel: r.location_label,
+      markupsJson: r.markups_json,
+      mediaJson: r.media_json ?? null,
+      audioUri: r.audio_uri ?? null,
+      audioDurationSec: r.audio_duration_sec ?? null,
+      isFavorite: (r.is_favorite ?? 0) === 1,
+      vibeTag: r.vibe_tag ?? null,
+      latitude: r.latitude ?? null,
+      longitude: r.longitude ?? null,
+      createdAt: r.created_at,
+    })),
+  };
+}
+
+/** Indexed SQLite query for Map View: pushes date range, filters, and GPS check into SQL with LIMIT + OFFSET. */
+export async function listMapEntriesPage(
+  query: ScrapbookPageQuery = {}
+): Promise<{
+  items: ScrapbookEntry[];
+  totalGpsStops: number;
+  missingGpsCount: number;
+}> {
+  const db = await getDb();
+  const limit = Math.max(1, query.limit ?? 30);
+  const offset = Math.max(0, query.offset ?? 0);
+  const { whereSql, params } = buildScrapbookWhereClause(query);
+  const andPrefix = whereSql ? `${whereSql} AND` : 'WHERE';
+
+  const gpsCountRow = await db.getFirstAsync<{ total: number }>(
+    `SELECT COUNT(*) as total FROM scrapbook_entries ${andPrefix} latitude IS NOT NULL AND longitude IS NOT NULL`,
+    params
+  );
+  const missingRow = await db.getFirstAsync<{ total: number }>(
+    `SELECT COUNT(*) as total FROM scrapbook_entries ${andPrefix} (latitude IS NULL OR longitude IS NULL)`,
+    params
+  );
+
+  const rows = await db.getAllAsync<{
+    id: string;
+    trip_id: string | null;
+    image_uri: string;
+    title: string;
+    caption: string | null;
+    location_label: string | null;
+    markups_json: string;
+    media_json: string | null;
+    audio_uri: string | null;
+    audio_duration_sec: number | null;
+    is_favorite: number | null;
+    vibe_tag: string | null;
+    latitude: number | null;
+    longitude: number | null;
+    created_at: string;
+  }>(
+    `SELECT id, trip_id, image_uri, title, caption, location_label, markups_json, media_json, audio_uri, audio_duration_sec, is_favorite, vibe_tag, latitude, longitude, created_at
+     FROM scrapbook_entries ${andPrefix} latitude IS NOT NULL AND longitude IS NOT NULL
+     ORDER BY created_at ASC
+     LIMIT ? OFFSET ?`,
+    [...params, limit, offset]
+  );
+
+  return {
+    totalGpsStops: gpsCountRow?.total ?? rows.length,
+    missingGpsCount: missingRow?.total ?? 0,
+    items: rows.map((r) => ({
+      id: r.id,
+      tripId: r.trip_id,
+      imageUri: r.image_uri,
+      title: r.title,
+      caption: r.caption,
+      locationLabel: r.location_label,
+      markupsJson: r.markups_json,
+      mediaJson: r.media_json ?? null,
+      audioUri: r.audio_uri ?? null,
+      audioDurationSec: r.audio_duration_sec ?? null,
+      isFavorite: (r.is_favorite ?? 0) === 1,
+      vibeTag: r.vibe_tag ?? null,
+      latitude: r.latitude ?? null,
+      longitude: r.longitude ?? null,
+      createdAt: r.created_at,
+    })),
+  };
+}
+
+/** Fast SQL GROUP BY count of scrapbook snaps per trip (avoids loading snap rows). */
+export async function countScrapbookEntriesByTrip(): Promise<Record<string, number>> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<{ trip_id: string; cnt: number }>(
+    'SELECT trip_id, COUNT(*) as cnt FROM scrapbook_entries WHERE trip_id IS NOT NULL GROUP BY trip_id'
+  );
+  const map: Record<string, number> = {};
+  for (const r of rows) {
+    map[r.trip_id] = r.cnt;
+  }
+  return map;
+}
+
+/** Indexed SQLite query for Trips pagination. */
+export async function listTripsPage(
+  limit = 20,
+  offset = 0
+): Promise<{ items: Trip[]; total: number }> {
+  const db = await getDb();
+  const countRow = await db.getFirstAsync<{ total: number }>(
+    'SELECT COUNT(*) as total FROM trips'
+  );
+  const rows = await db.getAllAsync<{
+    id: string;
+    title: string;
+    emoji: string;
+    start_date: string | null;
+    end_date: string | null;
+    default_currency: string;
+    budget_cap_minor: number | null;
+    created_at: string;
+  }>('SELECT * FROM trips ORDER BY created_at DESC LIMIT ? OFFSET ?', [
+    Math.max(1, limit),
+    Math.max(0, offset),
+  ]);
+  return {
+    total: countRow?.total ?? rows.length,
+    items: rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      emoji: r.emoji,
+      startDate: r.start_date,
+      endDate: r.end_date,
+      defaultCurrency: r.default_currency,
+      budgetCapMinor: r.budget_cap_minor ?? null,
+      createdAt: r.created_at,
+    })),
+  };
 }
 
 export async function getScrapbookEntry(id: string): Promise<ScrapbookEntry | null> {
@@ -764,6 +1158,10 @@ export async function getScrapbookEntry(id: string): Promise<ScrapbookEntry | nu
     media_json: string | null;
     audio_uri: string | null;
     audio_duration_sec: number | null;
+    is_favorite: number | null;
+    vibe_tag: string | null;
+    latitude: number | null;
+    longitude: number | null;
     created_at: string;
   }>('SELECT * FROM scrapbook_entries WHERE id = ?', [id]);
 
@@ -779,6 +1177,10 @@ export async function getScrapbookEntry(id: string): Promise<ScrapbookEntry | nu
     mediaJson: r.media_json ?? null,
     audioUri: r.audio_uri ?? null,
     audioDurationSec: r.audio_duration_sec ?? null,
+    isFavorite: (r.is_favorite ?? 0) === 1,
+    vibeTag: r.vibe_tag ?? null,
+    latitude: r.latitude ?? null,
+    longitude: r.longitude ?? null,
     createdAt: r.created_at,
   };
 }
@@ -793,6 +1195,10 @@ export async function createScrapbookEntry(input: {
   mediaJson?: string | null;
   audioUri?: string | null;
   audioDurationSec?: number | null;
+  isFavorite?: boolean;
+  vibeTag?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
 }): Promise<ScrapbookEntry> {
   const db = await getDb();
   const entry: ScrapbookEntry = {
@@ -806,12 +1212,16 @@ export async function createScrapbookEntry(input: {
     mediaJson: input.mediaJson ?? null,
     audioUri: input.audioUri ?? null,
     audioDurationSec: input.audioDurationSec ?? null,
+    isFavorite: input.isFavorite ?? false,
+    vibeTag: input.vibeTag ?? null,
+    latitude: input.latitude ?? null,
+    longitude: input.longitude ?? null,
     createdAt: new Date().toISOString(),
   };
 
   await db.runAsync(
-    `INSERT INTO scrapbook_entries (id, trip_id, image_uri, title, caption, location_label, markups_json, media_json, audio_uri, audio_duration_sec, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO scrapbook_entries (id, trip_id, image_uri, title, caption, location_label, markups_json, media_json, audio_uri, audio_duration_sec, is_favorite, vibe_tag, latitude, longitude, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       entry.id,
       entry.tripId,
@@ -823,6 +1233,10 @@ export async function createScrapbookEntry(input: {
       entry.mediaJson,
       entry.audioUri,
       entry.audioDurationSec,
+      entry.isFavorite ? 1 : 0,
+      entry.vibeTag,
+      entry.latitude,
+      entry.longitude,
       entry.createdAt,
     ]
   );
@@ -842,6 +1256,10 @@ export async function updateScrapbookEntry(
     mediaJson?: string | null;
     audioUri?: string | null;
     audioDurationSec?: number | null;
+    isFavorite?: boolean;
+    vibeTag?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
   }
 ): Promise<void> {
   const db = await getDb();
@@ -850,7 +1268,7 @@ export async function updateScrapbookEntry(
 
   await db.runAsync(
     `UPDATE scrapbook_entries
-     SET trip_id = ?, image_uri = ?, title = ?, caption = ?, location_label = ?, markups_json = ?, media_json = ?, audio_uri = ?, audio_duration_sec = ?
+     SET trip_id = ?, image_uri = ?, title = ?, caption = ?, location_label = ?, markups_json = ?, media_json = ?, audio_uri = ?, audio_duration_sec = ?, is_favorite = ?, vibe_tag = ?, latitude = ?, longitude = ?
      WHERE id = ?`,
     [
       patch.tripId !== undefined ? patch.tripId : current.tripId,
@@ -866,9 +1284,184 @@ export async function updateScrapbookEntry(
       patch.audioDurationSec !== undefined
         ? patch.audioDurationSec
         : current.audioDurationSec,
+      patch.isFavorite !== undefined ? (patch.isFavorite ? 1 : 0) : current.isFavorite ? 1 : 0,
+      patch.vibeTag !== undefined ? patch.vibeTag : current.vibeTag,
+      patch.latitude !== undefined ? patch.latitude : current.latitude,
+      patch.longitude !== undefined ? patch.longitude : current.longitude,
       id,
     ]
   );
+}
+
+export async function toggleScrapbookFavorite(id: string, isFavorite: boolean): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(`UPDATE scrapbook_entries SET is_favorite = ? WHERE id = ?`, [
+    isFavorite ? 1 : 0,
+    id,
+  ]);
+}
+
+// --- Trip Packing, Itinerary & Docs Vault ---
+
+export async function listTripPackingItems(tripId: string): Promise<TripPackingItem[]> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<{
+    id: string;
+    trip_id: string;
+    label: string;
+    is_packed: number;
+    created_at: string;
+  }>('SELECT * FROM trip_packing_items WHERE trip_id = ? ORDER BY is_packed ASC, created_at ASC', [
+    tripId,
+  ]);
+  return rows.map((r) => ({
+    id: r.id,
+    tripId: r.trip_id,
+    label: r.label,
+    isPacked: r.is_packed === 1,
+    createdAt: r.created_at,
+  }));
+}
+
+export async function addTripPackingItems(tripId: string, labels: string[]): Promise<void> {
+  const db = await getDb();
+  const clean = labels.map((l) => l.trim()).filter(Boolean);
+  if (clean.length === 0) return;
+  const now = new Date().toISOString();
+  await db.withTransactionAsync(async () => {
+    for (const label of clean) {
+      await db.runAsync(
+        `INSERT INTO trip_packing_items (id, trip_id, label, is_packed, created_at) VALUES (?, ?, ?, 0, ?)`,
+        [createId('pak'), tripId, label, now]
+      );
+    }
+  });
+}
+
+export async function toggleTripPackingItem(id: string, isPacked: boolean): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(`UPDATE trip_packing_items SET is_packed = ? WHERE id = ?`, [
+    isPacked ? 1 : 0,
+    id,
+  ]);
+}
+
+export async function deleteTripPackingItem(id: string): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(`DELETE FROM trip_packing_items WHERE id = ?`, [id]);
+}
+
+export async function listTripItineraryItems(tripId: string): Promise<TripItineraryItem[]> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<{
+    id: string;
+    trip_id: string;
+    day_number: number;
+    time_label: string;
+    title: string;
+    note: string | null;
+    is_done: number;
+    created_at: string;
+  }>(
+    'SELECT * FROM trip_itinerary_items WHERE trip_id = ? ORDER BY day_number ASC, time_label ASC, created_at ASC',
+    [tripId]
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    tripId: r.trip_id,
+    dayNumber: r.day_number,
+    timeLabel: r.time_label,
+    title: r.title,
+    note: r.note,
+    isDone: r.is_done === 1,
+    createdAt: r.created_at,
+  }));
+}
+
+export async function addTripItineraryItem(input: {
+  tripId: string;
+  dayNumber: number;
+  timeLabel: string;
+  title: string;
+  note?: string | null;
+}): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(
+    `INSERT INTO trip_itinerary_items (id, trip_id, day_number, time_label, title, note, is_done, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 0, ?)`,
+    [
+      createId('itn'),
+      input.tripId,
+      Math.max(1, input.dayNumber),
+      input.timeLabel.trim() || '09:00',
+      input.title.trim(),
+      input.note?.trim() || null,
+      new Date().toISOString(),
+    ]
+  );
+}
+
+export async function toggleTripItineraryItem(id: string, isDone: boolean): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(`UPDATE trip_itinerary_items SET is_done = ? WHERE id = ?`, [
+    isDone ? 1 : 0,
+    id,
+  ]);
+}
+
+export async function deleteTripItineraryItem(id: string): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(`DELETE FROM trip_itinerary_items WHERE id = ?`, [id]);
+}
+
+export async function listTripDocs(tripId: string): Promise<TripDoc[]> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<{
+    id: string;
+    trip_id: string;
+    title: string;
+    doc_type: string;
+    reference_code: string | null;
+    file_uri: string;
+    created_at: string;
+  }>('SELECT * FROM trip_docs WHERE trip_id = ? ORDER BY created_at DESC', [tripId]);
+  return rows.map((r) => ({
+    id: r.id,
+    tripId: r.trip_id,
+    title: r.title,
+    docType: r.doc_type,
+    referenceCode: r.reference_code,
+    fileUri: r.file_uri,
+    createdAt: r.created_at,
+  }));
+}
+
+export async function addTripDoc(input: {
+  tripId: string;
+  title: string;
+  docType?: string;
+  referenceCode?: string | null;
+  fileUri: string;
+}): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(
+    `INSERT INTO trip_docs (id, trip_id, title, doc_type, reference_code, file_uri, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [
+      createId('doc'),
+      input.tripId,
+      input.title.trim() || 'Travel Document',
+      input.docType?.trim() || 'ticket',
+      input.referenceCode?.trim() || null,
+      input.fileUri,
+      new Date().toISOString(),
+    ]
+  );
+}
+
+export async function deleteTripDoc(id: string): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(`DELETE FROM trip_docs WHERE id = ?`, [id]);
 }
 
 export async function deleteScrapbookEntry(id: string): Promise<void> {
@@ -886,7 +1479,7 @@ export async function listReminders(): Promise<ReminderRecord[]> {
     target_id: string;
     notification_id: string | null;
     trigger_at: string;
-    repeat_rule: 'once' | 'weekly';
+    repeat_rule: 'once' | 'daily' | 'weekly' | 'monthly';
     title: string;
     body: string;
     created_at: string;
@@ -910,7 +1503,7 @@ export async function createReminderRecord(input: {
   targetId: string;
   notificationId: string | null;
   triggerAt: string;
-  repeatRule: 'once' | 'weekly';
+  repeatRule: 'once' | 'daily' | 'weekly' | 'monthly';
   title: string;
   body: string;
 }): Promise<ReminderRecord> {
@@ -993,6 +1586,7 @@ export async function exportAllDatabaseRecords(): Promise<
       paid_by_person_id: string;
       split_mode: SplitMode;
       receipt_uri: string | null;
+      scrapbook_entry_id: string | null;
       created_at: string;
     }>('SELECT * FROM expenses ORDER BY created_at DESC'),
     db.getAllAsync<{
@@ -1030,6 +1624,7 @@ export async function exportAllDatabaseRecords(): Promise<
       paidByPersonId: e.paid_by_person_id,
       splitMode: e.split_mode,
       receiptUri: e.receipt_uri ?? null,
+      scrapbookEntryId: e.scrapbook_entry_id ?? null,
       createdAt: e.created_at,
     })),
     expenseSplits: splitRows.map((s) => ({
@@ -1070,14 +1665,16 @@ export async function restoreAllDatabaseRecords(payload: BackupPayload): Promise
 
     await db.runAsync(
       `UPDATE app_settings
-       SET theme_mode = ?, default_currency = ?, owner_person_id = ?, scrapbook_view_mode = ?, onboarding_completed = ?
+       SET theme_mode = ?, ui_theme = ?, default_currency = ?, owner_person_id = ?, scrapbook_view_mode = ?, onboarding_completed = ?, auto_save_gallery = ?
        WHERE id = 1`,
       [
         payload.appSettings.themeMode,
+        payload.appSettings.uiTheme ?? 'spatial-glass',
         payload.appSettings.defaultCurrency,
         payload.appSettings.ownerPersonId,
         payload.appSettings.scrapbookViewMode,
         payload.appSettings.onboardingCompleted ? 1 : 0,
+        payload.appSettings.autoSaveGallery ? 1 : 0,
       ]
     );
 
@@ -1100,8 +1697,8 @@ export async function restoreAllDatabaseRecords(payload: BackupPayload): Promise
 
     for (const t of payload.trips) {
       await db.runAsync(
-        `INSERT INTO trips (id, title, emoji, start_date, end_date, default_currency, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO trips (id, title, emoji, start_date, end_date, default_currency, budget_cap_minor, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           t.id,
           t.title,
@@ -1109,6 +1706,7 @@ export async function restoreAllDatabaseRecords(payload: BackupPayload): Promise
           t.startDate ?? null,
           t.endDate ?? null,
           t.defaultCurrency,
+          t.budgetCapMinor ?? null,
           t.createdAt,
         ]
       );
@@ -1123,8 +1721,8 @@ export async function restoreAllDatabaseRecords(payload: BackupPayload): Promise
 
     for (const e of payload.expenses) {
       await db.runAsync(
-        `INSERT INTO expenses (id, trip_id, title, category, amount_minor, currency_code, paid_by_person_id, split_mode, receipt_uri, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO expenses (id, trip_id, title, category, amount_minor, currency_code, paid_by_person_id, split_mode, receipt_uri, scrapbook_entry_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           e.id,
           e.tripId,
@@ -1135,6 +1733,7 @@ export async function restoreAllDatabaseRecords(payload: BackupPayload): Promise
           e.paidByPersonId,
           e.splitMode,
           e.receiptUri ?? null,
+          (e as { scrapbookEntryId?: string | null }).scrapbookEntryId ?? null,
           e.createdAt,
         ]
       );
@@ -1167,8 +1766,8 @@ export async function restoreAllDatabaseRecords(payload: BackupPayload): Promise
 
     for (const sc of payload.scrapbookEntries) {
       await db.runAsync(
-        `INSERT INTO scrapbook_entries (id, trip_id, image_uri, title, caption, location_label, markups_json, media_json, audio_uri, audio_duration_sec, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO scrapbook_entries (id, trip_id, image_uri, title, caption, location_label, markups_json, media_json, audio_uri, audio_duration_sec, is_favorite, vibe_tag, latitude, longitude, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           sc.id,
           sc.tripId ?? null,
@@ -1180,6 +1779,10 @@ export async function restoreAllDatabaseRecords(payload: BackupPayload): Promise
           sc.mediaJson ?? null,
           sc.audioUri ?? null,
           sc.audioDurationSec ?? null,
+          sc.isFavorite ? 1 : 0,
+          sc.vibeTag ?? null,
+          sc.latitude ?? null,
+          sc.longitude ?? null,
           sc.createdAt,
         ]
       );
