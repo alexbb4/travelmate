@@ -2,6 +2,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import React, { useCallback, useState } from 'react';
 import {
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -32,7 +33,13 @@ import {
   type ReminderRecord,
 } from '@/db/repository';
 import { CURRENCIES, getCurrencyInfo } from '@/domain/currency';
-import { exportBackupFile, importBackupFile } from '@/services/backup';
+import {
+  exportBackupFile,
+  importBackupFile,
+  listSavedLocalBackups,
+  restoreBackupFromUri,
+  type SavedLocalBackup,
+} from '@/services/backup';
 import { getTravelmateStorageStats } from '@/services/media';
 import { cancelLocalReminder } from '@/services/notifications';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -67,6 +74,9 @@ export default function SettingsScreen() {
   const [email, setEmail] = useState('');
   const [upiId, setUpiId] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [restoreModalOpen, setRestoreModalOpen] = useState(false);
+  const [savedBackups, setSavedBackups] = useState<SavedLocalBackup[]>([]);
   const [autoSaveGallery, setAutoSaveGallery] = useState(false);
   const [storageModalOpen, setStorageModalOpen] = useState(false);
   const [storageStats, setStorageStats] = useState<{ fileCount: number; totalBytes: number }>({
@@ -86,6 +96,7 @@ export default function SettingsScreen() {
     setReminders(rRows);
     setAutoSaveGallery(appSet.autoSaveGallery);
     setStorageStats(stats);
+    setSavedBackups(listSavedLocalBackups());
   }, []);
 
   useFocusEffect(
@@ -164,14 +175,26 @@ export default function SettingsScreen() {
     await loadData();
   };
 
-  const handleExportBackup = async () => {
+  const runExportBackup = async (mode: 'folder' | 'share') => {
     if (backupBusy) return;
+    setExportModalOpen(false);
     setBackupBusy(true);
     try {
-      const res = await exportBackupFile();
+      const res = await exportBackupFile({ mode });
+      setSavedBackups(listSavedLocalBackups());
+      if (res.cancelled) {
+        setConfirmDialog({
+          title: 'Saved In-App',
+          message: `Folder selection was cancelled. A copy (${res.filename}) is still saved inside Travelmate for one-tap restore.`,
+          hideCancel: true,
+        });
+        return;
+      }
       setConfirmDialog({
         title: 'Backup Ready',
-        message: `Exported ${res.filename} (${res.summary}).`,
+        message: `Exported ${res.filename} (${res.summary}).${
+          res.locationLabel ? `\nLocation: ${res.locationLabel}` : ''
+        }`,
         hideCancel: true,
       });
     } catch (err) {
@@ -185,8 +208,47 @@ export default function SettingsScreen() {
     }
   };
 
-  const handleImportBackup = () => {
+  const handleExportBackup = () => {
     if (backupBusy) return;
+    if (Platform.OS === 'android') {
+      setExportModalOpen(true);
+      return;
+    }
+    void runExportBackup('share');
+  };
+
+  const runRestoreFromUri = async (backup: SavedLocalBackup) => {
+    setRestoreModalOpen(false);
+    setConfirmDialog({
+      title: 'Restore Backup?',
+      message: `Replace your current trips, bills, people, and memories with ${backup.name}?`,
+      confirmLabel: 'Restore',
+      onConfirm: async () => {
+        setBackupBusy(true);
+        try {
+          const res = await restoreBackupFromUri(backup.uri);
+          await reloadSettings();
+          await loadData();
+          setConfirmDialog({
+            title: 'Backup Restored',
+            message: res.summary,
+            hideCancel: true,
+          });
+        } catch (err) {
+          setConfirmDialog({
+            title: 'Restore Failed',
+            message: err instanceof Error ? err.message : 'Unable to restore backup file.',
+            hideCancel: true,
+          });
+        } finally {
+          setBackupBusy(false);
+        }
+      },
+    });
+  };
+
+  const runBrowseImportBackup = () => {
+    setRestoreModalOpen(false);
     setConfirmDialog({
       title: 'Restore Backup?',
       message:
@@ -215,6 +277,16 @@ export default function SettingsScreen() {
         }
       },
     });
+  };
+
+  const handleImportBackup = () => {
+    if (backupBusy) return;
+    if (Platform.OS === 'web') {
+      runBrowseImportBackup();
+      return;
+    }
+    setSavedBackups(listSavedLocalBackups());
+    setRestoreModalOpen(true);
   };
 
   const owner = people.find((p) => p.isSelf);
@@ -792,6 +864,141 @@ export default function SettingsScreen() {
           </Pressable>
         </Pressable>
         </KeyboardAwareContainer>
+      </Modal>
+
+      {/* Export Backup Options Modal (Android) */}
+      <Modal
+        visible={exportModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setExportModalOpen(false)}
+      >
+        <Pressable
+          style={[styles.modalBackdrop, { backgroundColor: modalBackdropBg }]}
+          onPress={() => setExportModalOpen(false)}
+        >
+          <Pressable style={{ width: '100%', maxWidth: 420 }} onPress={(e) => e.stopPropagation()}>
+            <GlassSurface variant="modal" borderRadius={22} style={styles.modalCard}>
+              <Text style={[styles.modalTitle, { color: palette.ink }]}>
+                Export Full Backup
+              </Text>
+              <Text style={[styles.rowSub, { color: palette.sub }]}>
+                A copy is always kept inside Travelmate for one-tap restore.
+              </Text>
+              <Pressable
+                onPress={() => void runExportBackup('folder')}
+                style={[styles.personRow, { backgroundColor: palette.accentSoft }]}
+              >
+                <View style={styles.rowTextWrap}>
+                  <Text style={[styles.personName, { color: palette.accent }]}>
+                    📁 Save to Folder (Recommended)
+                  </Text>
+                  <Text style={[styles.personSub, { color: palette.sub }]}>
+                    Pick Downloads or Documents so it is easy to find later
+                  </Text>
+                </View>
+              </Pressable>
+              <Pressable
+                onPress={() => void runExportBackup('share')}
+                style={[styles.personRow, { backgroundColor: modalTileBg }]}
+              >
+                <View style={styles.rowTextWrap}>
+                  <Text style={[styles.personName, { color: palette.ink }]}>
+                    ↗ Share Backup File
+                  </Text>
+                  <Text style={[styles.personSub, { color: palette.sub }]}>
+                    Send to Google Drive, WhatsApp, Email, or another app
+                  </Text>
+                </View>
+              </Pressable>
+              <Pressable
+                onPress={() => setExportModalOpen(false)}
+                style={[styles.modalBtn, { backgroundColor: modalTileBg }]}
+              >
+                <Text style={[styles.modalBtnText, { color: palette.ink }]}>Cancel</Text>
+              </Pressable>
+            </GlassSurface>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Restore Backup Modal (Saved In-App + Browse Files) */}
+      <Modal
+        visible={restoreModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setRestoreModalOpen(false)}
+      >
+        <Pressable
+          style={[styles.modalBackdrop, { backgroundColor: modalBackdropBg }]}
+          onPress={() => setRestoreModalOpen(false)}
+        >
+          <Pressable style={{ width: '100%', maxWidth: 420 }} onPress={(e) => e.stopPropagation()}>
+            <GlassSurface variant="modal" borderRadius={22} style={styles.modalCard}>
+              <Text style={[styles.modalTitle, { color: palette.ink }]}>
+                Restore Backup
+              </Text>
+              {savedBackups.length > 0 ? (
+                <View style={{ gap: 8 }}>
+                  <Text style={[styles.sectionLabel, { color: palette.muted }]}>
+                    SAVED ON THIS DEVICE ({savedBackups.length})
+                  </Text>
+                  <ScrollView style={{ maxHeight: 210 }} contentContainerStyle={{ gap: 8 }}>
+                    {savedBackups.map((b) => (
+                      <Pressable
+                        key={b.uri}
+                        onPress={() => void runRestoreFromUri(b)}
+                        style={[styles.personRow, { backgroundColor: modalTileBg }]}
+                      >
+                        <View style={styles.rowTextWrap}>
+                          <Text
+                            style={[styles.personName, { color: palette.ink }]}
+                            numberOfLines={1}
+                          >
+                            {b.name}
+                          </Text>
+                          <Text style={[styles.personSub, { color: palette.sub }]}>
+                            {b.size > 0
+                              ? `${(b.size / (1024 * 1024)).toFixed(2)} MB`
+                              : 'JSON backup'}
+                            {b.modifiedAt
+                              ? ` • ${new Date(b.modifiedAt).toLocaleDateString()}`
+                              : ''}
+                          </Text>
+                        </View>
+                        <Text style={{ color: palette.accent, fontSize: 12, fontWeight: '800' }}>
+                          Restore
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                </View>
+              ) : (
+                <Text style={[styles.rowSub, { color: palette.sub }]}>
+                  No in-app backups found yet. Browse your phone storage to import a .json backup.
+                </Text>
+              )}
+
+              <Pressable
+                onPress={runBrowseImportBackup}
+                style={[styles.modalBtn, { backgroundColor: palette.accent }]}
+              >
+                <Text style={[styles.modalBtnText, { color: palette.accentInk }]}>
+                  Browse Files…
+                </Text>
+              </Pressable>
+              <Text style={[styles.personSub, { color: palette.muted }]}>
+                Tip: In Android&apos;s file picker, tap ☰ → Downloads or Documents. Folders inside Android/data are hidden by Android.
+              </Text>
+              <Pressable
+                onPress={() => setRestoreModalOpen(false)}
+                style={[styles.modalBtn, { backgroundColor: modalTileBg }]}
+              >
+                <Text style={[styles.modalBtnText, { color: palette.ink }]}>Cancel</Text>
+              </Pressable>
+            </GlassSurface>
+          </Pressable>
+        </Pressable>
       </Modal>
 
       <AppLoadingOverlay

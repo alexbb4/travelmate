@@ -118,6 +118,7 @@ export default function AddExpenseScreen() {
   const [scrapbookSnaps, setScrapbookSnaps] = useState<ScrapbookEntry[]>([]);
   const [listeningBill, setListeningBill] = useState(false);
   const [membersModalOpen, setMembersModalOpen] = useState(false);
+  const [payerModalOpen, setPayerModalOpen] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
 
   useEffect(() => {
@@ -259,12 +260,6 @@ export default function AddExpenseScreen() {
     const idx = CURRENCIES.findIndex((c) => c.code === currencyCode);
     const next = CURRENCIES[(idx + 1) % CURRENCIES.length];
     setCurrencyCode(next.code);
-  };
-
-  const cyclePayer = () => {
-    if (members.length === 0) return;
-    const idx = members.findIndex((m) => m.id === paidById);
-    setPaidById(members[(idx + 1) % members.length].id);
   };
 
   const toggleSplitMember = (personId: string) => {
@@ -414,7 +409,10 @@ export default function AddExpenseScreen() {
         setPercentInputs({});
         setSplitIds(new Set(members.map((m) => m.id)));
       } else {
-        router.replace({ pathname: '/trip/[id]/settle', params: { id: activeTripId } });
+        router.replace({
+          pathname: '/trip/[id]/settle',
+          params: { id: activeTripId, tab: 'bills' },
+        });
       }
     } catch (err) {
       setConfirmDialog({
@@ -451,7 +449,20 @@ export default function AddExpenseScreen() {
       <LiquidBackdrop />
       {/* Top Bar */}
       <View style={[styles.topBar, boundStyle, { paddingHorizontal: horizontalPadding }]}>
-        <Pressable onPress={() => router.back()}>
+        <Pressable
+          onPress={() => {
+            if (router.canGoBack()) {
+              router.back();
+            } else if (activeTripId) {
+              router.replace({
+                pathname: '/trip/[id]/settle',
+                params: { id: activeTripId, tab: 'bills' },
+              });
+            } else {
+              router.replace('/(tabs)/trips');
+            }
+          }}
+        >
           <GlassSurface borderRadius={999} style={styles.closeBtn}>
             <Text style={[styles.closeText, { color: palette.ink }]}>✕</Text>
           </GlassSurface>
@@ -605,7 +616,7 @@ export default function AddExpenseScreen() {
           ) : null}
         </GlassSurface>
 
-        {/* Payer + Avatar Bubbles Split */}
+        {/* Payer + Split Controls */}
         <GlassSurface
           variant="card"
           borderRadius={18}
@@ -613,11 +624,24 @@ export default function AddExpenseScreen() {
         >
           <View style={styles.splitTopRow}>
             <Pressable
-              onPress={cyclePayer}
-              style={[styles.payerPill, { backgroundColor: palette.warmSoft }]}
+              onPress={() => setPayerModalOpen(true)}
+              style={[
+                styles.payerPill,
+                {
+                  backgroundColor: palette.warmSoft,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                },
+              ]}
             >
+              <PersonAvatar
+                name={payer ? payer.name : 'You'}
+                color={payer?.avatarColor ?? palette.warm}
+                size={20}
+              />
               <Text style={[styles.payerText, { color: palette.warm }]}>
-                Paid by {payer ? payer.name : 'You'} ↻
+                Paid by {payer ? payer.name : 'You'} ▾
               </Text>
             </Pressable>
 
@@ -649,6 +673,42 @@ export default function AddExpenseScreen() {
               })}
             </View>
           </View>
+
+          {members.length >= 2 && members.length <= 4 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 6 }}
+            >
+              {members.map((m) => {
+                const isPayer = m.id === paidById;
+                return (
+                  <Pressable
+                    key={`payer_${m.id}`}
+                    onPress={() => setPaidById(m.id)}
+                    style={[
+                      styles.quickPayerChip,
+                      {
+                        backgroundColor: isPayer ? palette.warm : palette.tile,
+                        borderColor: isPayer ? palette.warm : palette.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.quickPayerText,
+                        { color: isPayer ? '#FFFFFF' : palette.sub },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {isPayer ? '✓ ' : ''}
+                      {m.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : null}
 
           <Text style={[styles.splitCount, { color: palette.sub }]}>
             Split {selectedMembers.length} of {members.length} ({splitMode})
@@ -816,6 +876,79 @@ export default function AddExpenseScreen() {
       </ScrollView>
       </KeyboardAwareContainer>
 
+      {/* Paid By Picker Modal */}
+      <Modal
+        visible={payerModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPayerModalOpen(false)}
+      >
+        <Pressable
+          style={[
+            styles.modalBackdrop,
+            { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.48)' : 'rgba(2, 6, 16, 0.72)' },
+          ]}
+          onPress={() => setPayerModalOpen(false)}
+        >
+          <Pressable
+            onPress={(e) => e.stopPropagation()}
+            style={{ width: '100%', maxWidth: 420, alignSelf: 'center' }}
+          >
+            <GlassSurface variant="modal" borderRadius={22} style={styles.modalCard}>
+              <Text style={[styles.modalTitle, { color: palette.ink }]}>Who paid this bill?</Text>
+              <ScrollView style={{ maxHeight: 280 }} contentContainerStyle={{ gap: 8 }}>
+                {members.map((m) => {
+                  const active = m.id === paidById;
+                  return (
+                    <Pressable
+                      key={`modal_payer_${m.id}`}
+                      onPress={() => {
+                        setPaidById(m.id);
+                        setPayerModalOpen(false);
+                      }}
+                      style={[
+                        styles.tripSwitchOpt,
+                        {
+                          backgroundColor: active ? palette.accentSoft : palette.tile,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 10,
+                        },
+                      ]}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                        <PersonAvatar name={m.name} color={m.avatarColor} size={30} />
+                        <Text
+                          style={[
+                            styles.tripSwitchText,
+                            { color: active ? palette.accent : palette.ink },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {m.name}
+                        </Text>
+                      </View>
+                      {active ? (
+                        <Text style={{ color: palette.accent, fontWeight: '900', fontSize: 15 }}>
+                          ✓
+                        </Text>
+                      ) : null}
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+              <Pressable
+                onPress={() => setPayerModalOpen(false)}
+                style={[styles.modalBtn, { backgroundColor: palette.tile }]}
+              >
+                <Text style={[styles.modalBtnText, { color: palette.ink }]}>Close</Text>
+              </Pressable>
+            </GlassSurface>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
       {/* Optional Custom Note Modal */}
       <Modal
         visible={titleModalOpen}
@@ -824,11 +957,18 @@ export default function AddExpenseScreen() {
         onRequestClose={() => setTitleModalOpen(false)}
       >
         <KeyboardAwareContainer>
-        <Pressable style={styles.modalBackdrop} onPress={() => setTitleModalOpen(false)}>
+        <Pressable
+          style={[
+            styles.modalBackdrop,
+            { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.48)' : 'rgba(2, 6, 16, 0.72)' },
+          ]}
+          onPress={() => setTitleModalOpen(false)}
+        >
           <Pressable
-            style={[styles.modalCard, { backgroundColor: palette.card, borderColor: palette.border }]}
             onPress={(e) => e.stopPropagation()}
+            style={{ width: '100%', maxWidth: 460, alignSelf: 'center' }}
           >
+            <GlassSurface variant="modal" borderRadius={22} style={styles.modalCard}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
               <Text style={[styles.modalTitle, { color: palette.ink }]}>Expense Note</Text>
               <Pressable
@@ -867,6 +1007,7 @@ export default function AddExpenseScreen() {
             >
               <Text style={[styles.modalBtnText, { color: palette.accentInk }]}>Done</Text>
             </Pressable>
+            </GlassSurface>
           </Pressable>
         </Pressable>
         </KeyboardAwareContainer>
@@ -883,7 +1024,7 @@ export default function AddExpenseScreen() {
         <Pressable
           style={[
             styles.modalBackdrop,
-            { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.20)' : 'rgba(0,0,0,0.45)' },
+            { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.48)' : 'rgba(2, 6, 16, 0.72)' },
           ]}
           onPress={() => setSplitDrawerOpen(false)}
         >
@@ -891,7 +1032,7 @@ export default function AddExpenseScreen() {
             onPress={(e) => e.stopPropagation()}
             style={{ width: '100%', maxWidth: 460, alignSelf: 'center' }}
           >
-            <GlassSurface variant="card" borderRadius={22} style={styles.modalCard}>
+            <GlassSurface variant="modal" borderRadius={22} style={styles.modalCard}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <Text style={[styles.modalTitle, { color: palette.ink }]}>
                 {splitMode === 'exact' ? 'Exact Amounts' : 'Percentage Split (%)'}
@@ -1008,14 +1149,18 @@ export default function AddExpenseScreen() {
         onRequestClose={() => setTripPickerOpen(false)}
       >
         <KeyboardAwareContainer>
-        <Pressable style={styles.modalBackdrop} onPress={() => setTripPickerOpen(false)}>
+        <Pressable
+          style={[
+            styles.modalBackdrop,
+            { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.48)' : 'rgba(2, 6, 16, 0.72)' },
+          ]}
+          onPress={() => setTripPickerOpen(false)}
+        >
           <Pressable
-            style={[
-              styles.modalCard,
-              { backgroundColor: palette.card, borderColor: palette.border },
-            ]}
             onPress={(e) => e.stopPropagation()}
+            style={{ width: '100%', maxWidth: 460, alignSelf: 'center' }}
           >
+            <GlassSurface variant="modal" borderRadius={22} style={styles.modalCard}>
             <Text style={[styles.modalTitle, { color: palette.ink }]}>Switch Trip</Text>
             <ScrollView style={{ maxHeight: 280 }}>
               {allTrips.map((t) => {
@@ -1041,6 +1186,7 @@ export default function AddExpenseScreen() {
                 );
               })}
             </ScrollView>
+            </GlassSurface>
           </Pressable>
         </Pressable>
         </KeyboardAwareContainer>
@@ -1054,11 +1200,18 @@ export default function AddExpenseScreen() {
         onRequestClose={() => setReceiptModalOpen(false)}
       >
         <KeyboardAwareContainer>
-        <Pressable style={styles.modalBackdrop} onPress={() => setReceiptModalOpen(false)}>
+        <Pressable
+          style={[
+            styles.modalBackdrop,
+            { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.48)' : 'rgba(2, 6, 16, 0.72)' },
+          ]}
+          onPress={() => setReceiptModalOpen(false)}
+        >
           <Pressable
-            style={[styles.modalCard, { backgroundColor: palette.card, borderColor: palette.border }]}
             onPress={(e) => e.stopPropagation()}
+            style={{ width: '100%', maxWidth: 460, alignSelf: 'center' }}
           >
+            <GlassSurface variant="modal" borderRadius={22} style={styles.modalCard}>
             <Text style={[styles.modalTitle, { color: palette.ink }]}>
               Expense Receipt Photo
             </Text>
@@ -1164,6 +1317,7 @@ export default function AddExpenseScreen() {
                 </Text>
               </Pressable>
             ) : null}
+            </GlassSurface>
           </Pressable>
         </Pressable>
         </KeyboardAwareContainer>
@@ -1177,11 +1331,18 @@ export default function AddExpenseScreen() {
         onRequestClose={() => setScrapbookPickOpen(false)}
       >
         <KeyboardAwareContainer>
-        <Pressable style={styles.modalBackdrop} onPress={() => setScrapbookPickOpen(false)}>
+        <Pressable
+          style={[
+            styles.modalBackdrop,
+            { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.48)' : 'rgba(2, 6, 16, 0.72)' },
+          ]}
+          onPress={() => setScrapbookPickOpen(false)}
+        >
           <Pressable
-            style={[styles.modalCard, { backgroundColor: palette.card, borderColor: palette.border }]}
             onPress={(e) => e.stopPropagation()}
+            style={{ width: '100%', maxWidth: 460, alignSelf: 'center' }}
           >
+            <GlassSurface variant="modal" borderRadius={22} style={styles.modalCard}>
             <Text style={[styles.modalTitle, { color: palette.ink }]}>
               Choose Scrapbook Photo
             </Text>
@@ -1214,6 +1375,7 @@ export default function AddExpenseScreen() {
                 ))
               )}
             </ScrollView>
+            </GlassSurface>
           </Pressable>
         </Pressable>
         </KeyboardAwareContainer>
@@ -1278,15 +1440,16 @@ const styles = StyleSheet.create({
   currencyPillText: { fontSize: 12, fontWeight: '800' },
   body: {
     flexGrow: 1,
-    paddingBottom: 12,
-    justifyContent: 'space-between',
-    gap: 8,
+    paddingTop: 4,
+    paddingBottom: 14,
+    justifyContent: 'flex-start',
+    gap: 10,
   },
   card: {
     borderRadius: 18,
     borderWidth: 1,
-    padding: 12,
-    gap: 10,
+    padding: 11,
+    gap: 8,
   },
   amountRow: {
     flexDirection: 'row',
@@ -1294,10 +1457,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
   },
-  amountSymbol: { fontSize: 22, fontWeight: '800' },
-  amountDigits: { fontSize: 36, fontWeight: '900', fontVariant: ['tabular-nums'] },
+  amountSymbol: { fontSize: 20, fontWeight: '800' },
+  amountDigits: { fontSize: 32, fontWeight: '900', fontVariant: ['tabular-nums'] },
   catRow: { gap: 6, paddingHorizontal: 2 },
-  catChip: { paddingHorizontal: 11, paddingVertical: 6, borderRadius: RADII.pill },
+  catChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: RADII.pill },
   catText: { fontSize: 12, fontWeight: '700' },
   splitTopRow: {
     flexDirection: 'row',
@@ -1306,21 +1469,28 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 6,
   },
-  payerPill: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12 },
+  payerPill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12 },
   payerText: { fontSize: 12, fontWeight: '800' },
+  quickPayerChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  quickPayerText: { fontSize: 11.5, fontWeight: '700' },
   modeRow: { flexDirection: 'row', gap: 4 },
   modeBtn: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10 },
   modeBtnText: { fontSize: 11, fontWeight: '800' },
   splitCount: { fontSize: 11, fontWeight: '700' },
-  bubblesRow: { gap: 8 },
+  bubblesRow: { gap: 7 },
   bubbleCard: {
-    width: 96,
-    paddingVertical: 8,
-    paddingHorizontal: 6,
-    borderRadius: 16,
+    width: 84,
+    paddingVertical: 7,
+    paddingHorizontal: 5,
+    borderRadius: 15,
     borderWidth: 1.5,
     alignItems: 'center',
-    gap: 4,
+    gap: 3,
   },
   checkDot: {
     position: 'absolute',

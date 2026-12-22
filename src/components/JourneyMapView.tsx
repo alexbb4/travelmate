@@ -16,12 +16,16 @@ import {
 import DateTimePicker, {
   DateTimePickerAndroid,
 } from '@react-native-community/datetimepicker';
+import { File } from 'expo-file-system';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, Line, Path, Pattern, Rect } from 'react-native-svg';
 import { WebView } from 'react-native-webview';
 
 import { GlassSurface } from '@/components/GlassSurface';
 import { MonthCalendar } from '@/components/MonthCalendar';
+import { ScrapbookViewSwitcher } from '@/components/ScrapbookViewSwitcher';
 import { listMapEntriesPage, type ScrapbookEntry } from '@/db/repository';
+import type { ScrapbookViewMode } from '@/domain/scrapbookTimeline';
 import {
   buildMapPathSummary,
   clusterScreenPoints,
@@ -29,6 +33,7 @@ import {
   type MapDatePreset,
   type MapStop,
 } from '@/domain/mapPath';
+import { parseScrapbookMediaList } from '@/domain/scrapbookMedia';
 import { VIBE_TAGS, toLocalDateKey } from '@/domain/tripInsights';
 import {
   computeTripTileList,
@@ -45,6 +50,8 @@ interface JourneyMapViewProps {
   vibeFilter?: string | null;
   searchQuery?: string;
   refreshNonce?: number;
+  viewMode?: ScrapbookViewMode;
+  onChangeViewMode?: (next: ScrapbookViewMode) => void;
   onOpenEntry: (entry: ScrapbookEntry) => void;
 }
 
@@ -84,12 +91,25 @@ function getVibeEmoji(vibeTag: string | null): string {
   return VIBE_TAGS.find((v) => v.id === vibeTag)?.emoji ?? '📷';
 }
 
+function getFirstSnapPhotoUri(entry: ScrapbookEntry): string {
+  const media = parseScrapbookMediaList(entry);
+  return media[0]?.uri || entry.imageUri || '';
+}
+
+function guessImageMime(uri: string): string {
+  const clean = uri.split('?')[0].toLowerCase();
+  if (clean.endsWith('.png')) return 'image/png';
+  if (clean.endsWith('.webp')) return 'image/webp';
+  return 'image/jpeg';
+}
+
 function buildLeafletHtml(
   stops: MapStop<ScrapbookEntry>[],
   activeIdx: number,
   isDark: boolean,
   initialView: { lat: number; lon: number; zoom: number } | null,
-  cachedTileBaseUri: string | null
+  cachedTileBaseUri: string | null,
+  pinPhotoById: Record<string, string>
 ): string {
   const osmTileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
   const esriTileUrl =
@@ -103,7 +123,7 @@ function buildLeafletHtml(
     title: s.entry.title.slice(0, 18),
     time: s.adaptiveTimeLabel,
     emoji: getVibeEmoji(s.entry.vibeTag),
-    imageUri: s.entry.imageUri || '',
+    imageUri: pinPhotoById[s.entry.id] || getFirstSnapPhotoUri(s.entry),
     gap: s.gapFromPrevLabel,
   }));
 
@@ -218,7 +238,8 @@ function buildLeafletHtml(
       if (stops.length > 0) {
         var latlngs = stops.map(function(s) { return [s.lat, s.lon]; });
         if (latlngs.length > 1) {
-          L.polyline(latlngs, { color: '#34D399', weight: 3.5, dashArray: '7,6', opacity: 0.92 }).addTo(map);
+          L.polyline(latlngs, { color: '#0D47A1', weight: 6.5, opacity: 0.32, lineCap: 'round', lineJoin: 'round' }).addTo(map);
+          L.polyline(latlngs, { color: '#4285F4', weight: 4, opacity: 0.96, lineCap: 'round', lineJoin: 'round' }).addTo(map);
         }
         var markerLayer = L.layerGroup().addTo(map);
 
@@ -295,19 +316,21 @@ function buildLeafletHtml(
             var s = item.s;
             var i = item.i;
             var isActive = i === activeIdx;
-            var imgTag = s.imageUri ? '<img class="pin-photo" src="' + s.imageUri.replace(/"/g, '&quot;') + '" onerror="this.style.display=\\'none\\'" />' : '';
+            var innerContent = s.imageUri
+              ? '<img class="pin-photo" src="' + s.imageUri.replace(/"/g, '&quot;') + '" onerror="this.style.display=\\'none\\';var e=this.nextElementSibling;if(e)e.style.display=\\'flex\\';" /><span style="display:none;align-items:center;justify-content:center;width:100%;height:100%;">' + s.emoji + '</span>'
+              : s.emoji;
             var html = isActive
               ? '<div class="story-pin-active">' +
                   '<div class="jump-float">' +
                     '<div class="story-callout">Tap pin to open ›</div>' +
-                    '<div class="pin-teardrop"><div class="pin-teardrop-inner">' + s.emoji + imgTag + '</div></div>' +
+                    '<div class="pin-teardrop"><div class="pin-teardrop-inner">' + innerContent + '</div></div>' +
                     '<div class="story-pill active"><div class="story-t">${escapeHtml('__T__')}</div><div class="story-tm">${escapeHtml('__TM__')}</div></div>' +
                   '</div>' +
                   '<div class="light-beam"></div>' +
                   '<div class="ground-anchor"><div class="ground-static-halo"></div><div class="ground-ripple"></div><div class="ground-ripple-2"></div><div class="ground-ripple-3"></div><div class="ground-dot"></div></div>' +
                 '</div>'
               : '<div class="story-pin">' +
-                  '<div class="pin-teardrop idle"><div class="pin-teardrop-inner">' + s.emoji + imgTag + '</div></div>' +
+                  '<div class="pin-teardrop idle"><div class="pin-teardrop-inner">' + innerContent + '</div></div>' +
                   '<div class="story-pill"><div class="story-t">${escapeHtml('__T__')}</div><div class="story-tm">${escapeHtml('__TM__')}</div></div>' +
                 '</div>';
             html = html.replace('__T__', s.title).replace('__TM__', s.time);
@@ -378,9 +401,12 @@ export function JourneyMapView({
   vibeFilter = null,
   searchQuery = '',
   refreshNonce = 0,
+  viewMode = 'map',
+  onChangeViewMode,
   onOpenEntry,
 }: JourneyMapViewProps) {
   const { palette, themeMode, themeSpec } = useAppTheme();
+  const insets = useSafeAreaInsets();
   const systemScheme = useColorScheme();
   const { width: winWidth, height: winHeight } = useWindowDimensions();
   const isDark = themeMode === 'dark' || (themeMode === 'system' && systemScheme === 'dark');
@@ -412,6 +438,8 @@ export function JourneyMapView({
   const [tileDownloading, setTileDownloading] = useState(false);
   const [tileProgress, setTileProgress] = useState<{ done: number; total: number } | null>(null);
   const [cachedTileCount, setCachedTileCount] = useState(0);
+  const [stopsExpanded, setStopsExpanded] = useState(false);
+  const [presetMenuOpen, setPresetMenuOpen] = useState(false);
   const [customPickerOpen, setCustomPickerOpen] = useState(false);
   const [draftFrom, setDraftFrom] = useState<Date>(() => new Date(customFrom));
   const [draftTo, setDraftTo] = useState<Date>(() => new Date(customTo));
@@ -723,6 +751,46 @@ export function JourneyMapView({
   }, [tileModalOpen, tileEstimate.tiles]);
 
   const cachedTileBaseUri = useMemo(() => getMapTilesBaseUri(), []);
+  const pinPhotoCacheRef = useRef<Map<string, string>>(new Map());
+  const [pinPhotoById, setPinPhotoById] = useState<Record<string, string>>({});
+  const [failedPinUris, setFailedPinUris] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    let cancelled = false;
+    const resolveAll = async () => {
+      const next: Record<string, string> = {};
+      for (const stop of summary.stops) {
+        const uri = getFirstSnapPhotoUri(stop.entry);
+        if (!uri) continue;
+        if (Platform.OS === 'web' || uri.startsWith('http') || uri.startsWith('data:')) {
+          next[stop.entry.id] = uri;
+          continue;
+        }
+        const cached = pinPhotoCacheRef.current.get(uri);
+        if (cached) {
+          next[stop.entry.id] = cached;
+          continue;
+        }
+        try {
+          const b64 = await new File(uri).base64();
+          if (b64) {
+            const dataUri = `data:${guessImageMime(uri)};base64,${b64}`;
+            pinPhotoCacheRef.current.set(uri, dataUri);
+            next[stop.entry.id] = dataUri;
+          }
+        } catch {
+          // Leave unresolved so emoji fallback shows cleanly if the file is unreadable.
+        }
+      }
+      if (!cancelled) {
+        setPinPhotoById(next);
+      }
+    };
+    void resolveAll();
+    return () => {
+      cancelled = true;
+    };
+  }, [summary.stops]);
 
   const leafletHtml = useMemo(
     () =>
@@ -731,10 +799,11 @@ export function JourneyMapView({
         safeActiveIdx,
         isDark,
         savedMapViewState.filterKey === filterKey ? savedMapViewState.viewport : null,
-        cachedTileBaseUri
+        cachedTileBaseUri,
+        pinPhotoById
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [summary.stops, isDark, cachedTileBaseUri]
+    [summary.stops, isDark, cachedTileBaseUri, pinPhotoById]
   );
 
   useEffect(() => {
@@ -783,50 +852,54 @@ export function JourneyMapView({
     return out;
   }, [svgPoints, safeActiveIdx]);
 
-  const renderControls = () => (
-    <View style={isLiquid ? styles.floatingTopWrap : { gap: 8 }} pointerEvents="box-none">
-      {/* Preset Range Chips + Play / Offline Controls */}
-      <View style={styles.rangeTop} pointerEvents="box-none">
-        {isLiquid ? (
-          <GlassSurface borderRadius={RADII.pill} style={styles.chipBarGlass}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-              {PRESET_CHIPS.map((c) => {
-                const active = preset === c.id;
-                return (
-                  <Pressable
-                    key={c.id}
-                    onPress={() => {
-                      setPlaying(false);
-                      if (c.id === 'custom') {
-                        openCustomRangeModal();
-                      } else {
-                        setPreset(c.id);
-                      }
-                    }}
-                    style={[
-                      styles.chip,
-                      styles.chipCompact,
-                      {
-                        backgroundColor: active ? palette.accent : 'transparent',
-                        borderColor: 'transparent',
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.chipText,
-                        { color: active ? palette.accentInk : palette.ink },
-                      ]}
-                    >
-                      {c.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </GlassSurface>
-        ) : (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+  const activePresetLabel =
+    PRESET_CHIPS.find((c) => c.id === preset)?.label ?? 'All';
+
+  const renderSlimTopBar = () => (
+    <View
+      style={[styles.slimTopWrap, { top: Math.max(10, insets.top + 8) }]}
+      pointerEvents="box-none"
+    >
+      <GlassSurface variant="dock" borderRadius={RADII.pill} style={styles.slimTopBar}>
+        <Pressable
+          onPress={() => setPresetMenuOpen((o) => !o)}
+          style={[
+            styles.presetDropdownBtn,
+            {
+              backgroundColor: isDark
+                ? 'rgba(255,255,255,0.10)'
+                : 'rgba(15,23,42,0.06)',
+            },
+          ]}
+        >
+          <Text style={[styles.chipText, { color: palette.ink }]}>
+            {activePresetLabel} ▾
+          </Text>
+        </Pressable>
+
+        <View style={styles.slimRightRow}>
+          {onChangeViewMode ? (
+            <ScrapbookViewSwitcher
+              mode={viewMode}
+              variant="compact"
+              onChange={onChangeViewMode}
+            />
+          ) : null}
+          {summary.stops.length > 0 ? (
+            <Pressable
+              onPress={() => setTileModalOpen(true)}
+              style={styles.slimIconBtn}
+              accessibilityLabel="Offline Map Cache"
+            >
+              <Text style={{ fontSize: 13, color: palette.ink }}>📥</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </GlassSurface>
+
+      {presetMenuOpen ? (
+        <GlassSurface variant="modal" borderRadius={16} style={styles.presetPopover}>
+          <View style={styles.presetPopoverGrid}>
             {PRESET_CHIPS.map((c) => {
               const active = preset === c.id;
               return (
@@ -834,6 +907,7 @@ export function JourneyMapView({
                   key={c.id}
                   onPress={() => {
                     setPlaying(false);
+                    setPresetMenuOpen(false);
                     if (c.id === 'custom') {
                       openCustomRangeModal();
                     } else {
@@ -843,123 +917,58 @@ export function JourneyMapView({
                   style={[
                     styles.chip,
                     {
-                      backgroundColor: active ? palette.accentSoft : palette.tile,
-                      borderColor: active ? palette.accent : palette.border,
+                      backgroundColor: active ? palette.accent : isDark ? '#1E293B' : '#F1F5F9',
+                      borderColor: active ? palette.accent : 'transparent',
                     },
                   ]}
                 >
-                  <Text style={[styles.chipText, { color: active ? palette.accent : palette.sub }]}>
+                  <Text
+                    style={[
+                      styles.chipText,
+                      { color: active ? palette.accentInk : palette.ink },
+                    ]}
+                  >
                     {c.label}
                   </Text>
                 </Pressable>
               );
             })}
-          </ScrollView>
-        )}
-
-        <View style={styles.topBtns}>
-          {isLiquid ? (
-            <GlassSurface borderRadius={RADII.pill} style={styles.smallBtnGlass}>
-              <Pressable onPress={() => setOfflineMode((o) => !o)} style={styles.smallBtnInner}>
-                <Text style={[styles.smallBtnText, { color: offlineMode ? palette.warm : palette.ink }]}>
-                  {offlineMode ? '📡 Offline' : '🌐 Map'}
+          </View>
+          <View style={styles.presetExtraRow}>
+            <Pressable
+              onPress={() => {
+                setOfflineMode((o) => !o);
+                setPresetMenuOpen(false);
+              }}
+              style={[
+                styles.chip,
+                { backgroundColor: offlineMode ? palette.warmSoft : isDark ? '#1E293B' : '#F1F5F9', borderColor: 'transparent' },
+              ]}
+            >
+              <Text style={[styles.chipText, { color: offlineMode ? palette.warm : palette.ink }]}>
+                {offlineMode ? '📡 Offline Grid' : '🌐 Street Map'}
+              </Text>
+            </Pressable>
+            {summary.stops.length > 1 ? (
+              <Pressable
+                onPress={() => {
+                  setPlaying((p) => !p);
+                  setPresetMenuOpen(false);
+                }}
+                style={[styles.chip, { backgroundColor: palette.accentSoft, borderColor: 'transparent' }]}
+              >
+                <Text style={[styles.chipText, { color: palette.accent }]}>
+                  {playing ? '❚❚ Stop Play' : '▶ Play Route'}
                 </Text>
               </Pressable>
-            </GlassSurface>
-          ) : (
-            <Pressable
-              onPress={() => setOfflineMode((o) => !o)}
-              style={[
-                styles.smallBtn,
-                {
-                  backgroundColor: offlineMode ? palette.warmSoft : palette.tile,
-                  borderColor: offlineMode ? palette.warm : palette.border,
-                },
-              ]}
-            >
-              <Text style={[styles.smallBtnText, { color: offlineMode ? palette.warm : palette.sub }]}>
-                {offlineMode ? '📡 Offline' : '🌐 Map'}
-              </Text>
-            </Pressable>
-          )}
-
-          {summary.stops.length > 0 ? (
-            isLiquid ? (
-              <GlassSurface borderRadius={RADII.pill} style={styles.smallBtnGlass}>
-                <Pressable onPress={() => setTileModalOpen(true)} style={styles.smallBtnInner}>
-                  <Text style={[styles.smallBtnText, { color: palette.accent }]}>📥</Text>
-                </Pressable>
-              </GlassSurface>
-            ) : (
-              <Pressable
-                onPress={() => setTileModalOpen(true)}
-                style={[
-                  styles.smallBtn,
-                  { backgroundColor: palette.accentSoft, borderColor: palette.accent },
-                ]}
-              >
-                <Text style={[styles.smallBtnText, { color: palette.accent }]}>📥</Text>
-              </Pressable>
-            )
-          ) : null}
-
-          {summary.stops.length > 1 ? (
-            <Pressable
-              onPress={() => setPlaying((p) => !p)}
-              style={[
-                styles.smallBtn,
-                isLiquid && styles.playBtnShadow,
-                {
-                  backgroundColor: playing ? palette.warm : isLiquid ? palette.accent : palette.warm,
-                  borderColor: 'transparent',
-                },
-              ]}
-            >
-              <Text style={[styles.smallBtnText, { color: playing || !isLiquid ? '#141413' : palette.accentInk }]}>
-                {playing ? '❚❚ Stop' : '▶ Play'}
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
-      </View>
-
-      {/* Span Summary Banner */}
-      {isLiquid ? (
-        <View style={styles.bannerRow} pointerEvents="box-none">
-          <GlassSurface borderRadius={14} style={styles.spanBannerGlass}>
-            <Text style={[styles.spanDates, { color: palette.ink }]} numberOfLines={1}>
-              {summary.rangeHeaderLabel}
-            </Text>
-            <Text style={[styles.spanMeta, { color: palette.accent }]}>
-              {summary.spanLabel} • {summary.stops.length}
-              {totalGpsStops > summary.stops.length ? ` of ${totalGpsStops}` : ''}{' '}
-              {summary.stops.length === 1 ? 'stop' : 'stops'} • {summary.totalDistanceKm} km
-            </Text>
-          </GlassSurface>
-
-          {effectiveMissingGps > 0 && summary.stops.length > 0 ? (
-            <GlassSurface borderRadius={RADII.pill} style={styles.missingGpsGlass}>
-              <Text style={[styles.missingGpsText, { color: palette.warm }]}>
-                {effectiveMissingGps} no GPS
-              </Text>
-            </GlassSurface>
-          ) : null}
-        </View>
-      ) : (
-        <View style={[styles.spanBanner, { backgroundColor: palette.card, borderColor: palette.border }]}>
-          <Text style={[styles.spanDates, { color: palette.ink }]} numberOfLines={1}>
-            {summary.rangeHeaderLabel}
-          </Text>
-          <Text style={[styles.spanMeta, { color: palette.accent }]}>
-            {summary.spanLabel} • {summary.stops.length}
-            {totalGpsStops > summary.stops.length ? ` of ${totalGpsStops}` : ''}{' '}
-            {summary.stops.length === 1 ? 'stop' : 'stops'} • {summary.totalDistanceKm} km
-          </Text>
-        </View>
-      )}
-
+            ) : null}
+          </View>
+        </GlassSurface>
+      ) : null}
     </View>
   );
+
+  const renderControls = () => renderSlimTopBar();
 
   const renderScrubber = () => {
     if (summary.stops.length === 0) return null;
@@ -1056,27 +1065,54 @@ export function JourneyMapView({
       </>
     );
 
-    if (isLiquid) {
+    if (!stopsExpanded) {
       return (
-        <View style={[styles.floatingBottomWrap, { bottom: isFloatingDock ? 88 : 10 }]}>
-          <GlassSurface borderRadius={20} style={styles.scrubberGlass}>
-            {innerContent}
-          </GlassSurface>
+        <View
+          style={[
+            styles.collapsedStopWrap,
+            { bottom: isFloatingDock ? Math.max(88, insets.bottom + 82) : 14 },
+          ]}
+          pointerEvents="box-none"
+        >
+          <Pressable onPress={() => setStopsExpanded(true)}>
+            <GlassSurface variant="dock" borderRadius={RADII.pill} style={styles.collapsedStopPill}>
+              <Text style={[styles.collapsedStopText, { color: palette.ink }]}>
+                📍 {totalGpsStops > summary.stops.length ? `${summary.stops.length}/${totalGpsStops}` : summary.stops.length}{' '}
+                {summary.stops.length === 1 ? 'Stop' : 'Stops'} • {summary.totalDistanceKm} km
+              </Text>
+              <Text style={[styles.collapsedStopCaret, { color: palette.sub }]}>
+                ▲ Stops
+              </Text>
+            </GlassSurface>
+          </Pressable>
         </View>
       );
     }
 
     return (
-      <View style={[styles.scrubber, { backgroundColor: palette.card, borderColor: palette.border }]}>
-        {innerContent}
+      <View
+        style={[
+          styles.floatingBottomWrap,
+          { bottom: isFloatingDock ? Math.max(86, insets.bottom + 80) : 10 },
+        ]}
+      >
+        <GlassSurface variant="modal" borderRadius={20} style={styles.scrubberGlass}>
+          <Pressable
+            onPress={() => setStopsExpanded(false)}
+            style={styles.collapseHeaderTap}
+          >
+            <Text style={[styles.collapsedStopCaret, { color: palette.sub }]}>
+              ▼ Hide Stops
+            </Text>
+          </Pressable>
+          {innerContent}
+        </GlassSurface>
       </View>
     );
   };
 
   return (
-    <View style={isLiquid ? styles.rootFullBleed : styles.root}>
-      {!isLiquid ? renderControls() : null}
-
+    <View style={styles.rootFullBleed}>
       {/* Map Canvas (Online Leaflet OR Offline SVG Coordinate Track) */}
       <View
         onLayout={(e) => {
@@ -1086,8 +1122,7 @@ export function JourneyMapView({
           }
         }}
         style={[
-          isLiquid ? styles.canvasFullBleed : styles.canvas,
-          !isLiquid && { height: mapHeight, borderColor: palette.border },
+          styles.canvasFullBleed,
           { backgroundColor: isDark ? '#0B0F17' : '#E2E8F0' },
         ]}
       >
@@ -1169,7 +1204,7 @@ export function JourneyMapView({
                   <Path
                     d={svgPathD}
                     fill="none"
-                    stroke="rgba(16,185,129,0.22)"
+                    stroke="rgba(66,133,244,0.28)"
                     strokeWidth={8}
                     strokeLinecap="round"
                     strokeLinejoin="round"
@@ -1177,10 +1212,10 @@ export function JourneyMapView({
                   <Path
                     d={svgPathD}
                     fill="none"
-                    stroke="#34D399"
-                    strokeWidth={3}
-                    strokeDasharray="6 5"
+                    stroke="#4285F4"
+                    strokeWidth={3.5}
                     strokeLinecap="round"
+                    strokeLinejoin="round"
                   />
                 </>
               ) : null}
@@ -1255,10 +1290,26 @@ export function JourneyMapView({
                       </View>
                       <View style={styles.offTeardrop}>
                         <View style={styles.offTeardropInner}>
-                          <Text style={styles.offPinEmoji}>{getVibeEmoji(entry.vibeTag)}</Text>
-                          {entry.imageUri ? (
-                            <Image source={{ uri: entry.imageUri }} style={[styles.offTeardropImg, StyleSheet.absoluteFill]} />
-                          ) : null}
+                          {(() => {
+                            const thumbUri = getFirstSnapPhotoUri(entry);
+                            if (thumbUri && !failedPinUris[thumbUri]) {
+                              return (
+                                <Image
+                                  source={{ uri: thumbUri }}
+                                  style={styles.offTeardropImg}
+                                  resizeMode="cover"
+                                  onError={() =>
+                                    setFailedPinUris((prev) => ({ ...prev, [thumbUri]: true }))
+                                  }
+                                />
+                              );
+                            }
+                            return (
+                              <Text style={styles.offPinEmoji}>
+                                {getVibeEmoji(entry.vibeTag)}
+                              </Text>
+                            );
+                          })()}
                         </View>
                       </View>
                       <View style={[styles.offPill, { borderColor: '#F59E0B', borderRadius: 999 }]}>
@@ -1274,10 +1325,26 @@ export function JourneyMapView({
                     <>
                       <View style={styles.offTeardropIdle}>
                         <View style={styles.offTeardropInner}>
-                          <Text style={[styles.offPinEmoji, { fontSize: 13 }]}>{getVibeEmoji(entry.vibeTag)}</Text>
-                          {entry.imageUri ? (
-                            <Image source={{ uri: entry.imageUri }} style={[styles.offTeardropImg, StyleSheet.absoluteFill]} />
-                          ) : null}
+                          {(() => {
+                            const thumbUri = getFirstSnapPhotoUri(entry);
+                            if (thumbUri && !failedPinUris[thumbUri]) {
+                              return (
+                                <Image
+                                  source={{ uri: thumbUri }}
+                                  style={styles.offTeardropImg}
+                                  resizeMode="cover"
+                                  onError={() =>
+                                    setFailedPinUris((prev) => ({ ...prev, [thumbUri]: true }))
+                                  }
+                                />
+                              );
+                            }
+                            return (
+                              <Text style={[styles.offPinEmoji, { fontSize: 13 }]}>
+                                {getVibeEmoji(entry.vibeTag)}
+                              </Text>
+                            );
+                          })()}
                         </View>
                       </View>
                       <View style={styles.offPill}>
@@ -1326,7 +1393,7 @@ export function JourneyMapView({
         ) : null}
       </View>
 
-      {isLiquid ? renderControls() : null}
+      {renderControls()}
       {renderScrubber()}
 
       <Modal
@@ -2126,5 +2193,77 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     overflow: 'hidden',
     backgroundColor: 'rgba(148,163,184,0.24)',
+  },
+  slimTopWrap: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    zIndex: 30,
+    gap: 6,
+  },
+  slimTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    gap: 8,
+  },
+  presetDropdownBtn: {
+    borderRadius: RADII.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  slimRightRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  slimIconBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  presetPopover: {
+    padding: 10,
+    gap: 8,
+  },
+  presetPopoverGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  presetExtraRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  collapsedStopWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    zIndex: 25,
+  },
+  collapsedStopPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  collapsedStopText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  collapsedStopCaret: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  collapseHeaderTap: {
+    alignSelf: 'center',
+    paddingVertical: 2,
   },
 });

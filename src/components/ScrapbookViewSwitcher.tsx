@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Line, Rect } from 'react-native-svg';
 
 import type { ScrapbookViewMode } from '@/domain/scrapbookTimeline';
@@ -8,6 +8,7 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 interface ScrapbookViewSwitcherProps {
   mode: ScrapbookViewMode;
   onChange: (next: ScrapbookViewMode) => void;
+  variant?: 'compact' | 'segmented';
 }
 
 function ModeIcon({ mode, color }: { mode: ScrapbookViewMode; color: string }) {
@@ -73,16 +74,80 @@ function ModeIcon({ mode, color }: { mode: ScrapbookViewMode; color: string }) {
   );
 }
 
-const MODES: { id: ScrapbookViewMode; label: string }[] = [
-  { id: 'masonry', label: 'Masonry layout' },
-  { id: 'timeline', label: 'Timeline' },
-  { id: 'grid', label: 'Memory roll' },
-  { id: 'map', label: 'Map' },
+const MODES: { id: ScrapbookViewMode; label: string; short: string }[] = [
+  { id: 'masonry', label: 'Masonry layout', short: 'Grid' },
+  { id: 'timeline', label: 'Timeline', short: 'Timeline' },
+  { id: 'grid', label: 'Memory roll', short: 'Roll' },
+  { id: 'map', label: 'Map', short: 'Map' },
 ];
 
-export function ScrapbookViewSwitcher({ mode, onChange }: ScrapbookViewSwitcherProps) {
+export function ScrapbookViewSwitcher({
+  mode,
+  onChange,
+  variant = 'compact',
+}: ScrapbookViewSwitcherProps) {
   const { palette, themeSpec } = useAppTheme();
   const isCleanGlass = Boolean(themeSpec.surface.liquidGlass);
+  const isDark = palette.mode === 'dark';
+
+  if (variant === 'segmented') {
+    return (
+      <View
+        style={[
+          styles.segBar,
+          {
+            backgroundColor: isDark
+              ? 'rgba(255, 255, 255, 0.08)'
+              : 'rgba(15, 23, 42, 0.06)',
+            borderColor: isDark
+              ? 'rgba(255, 255, 255, 0.14)'
+              : 'rgba(255, 255, 255, 0.72)',
+          },
+        ]}
+      >
+        {MODES.map((m) => {
+          const active = mode === m.id;
+          return (
+            <Pressable
+              key={m.id}
+              onPress={() => onChange(m.id)}
+              accessibilityRole="button"
+              accessibilityLabel={m.label}
+              accessibilityState={{ selected: active }}
+              style={[
+                styles.segBtn,
+                active && [
+                  styles.segBtnActive,
+                  {
+                    backgroundColor: isDark
+                      ? 'rgba(255, 255, 255, 0.18)'
+                      : 'rgba(255, 255, 255, 0.94)',
+                  },
+                ],
+              ]}
+            >
+              <ModeIcon
+                mode={m.id}
+                color={active ? (isDark ? '#F8FAFC' : '#0F172A') : palette.sub}
+              />
+              <Text
+                style={[
+                  styles.segLabel,
+                  {
+                    color: active ? (isDark ? '#F8FAFC' : '#0F172A') : palette.sub,
+                    fontWeight: active ? '800' : '600',
+                  },
+                ]}
+                numberOfLines={1}
+              >
+                {m.short}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    );
+  }
 
   return (
     <View
@@ -158,5 +223,34 @@ const styles = StyleSheet.create({
     width: 4,
     height: 4,
     borderRadius: 2,
+  },
+  segBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 999,
+    borderWidth: 1,
+    padding: 3,
+    gap: 2,
+  },
+  segBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+    borderRadius: 999,
+  },
+  segBtnActive: {
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+  },
+  segLabel: {
+    fontSize: 11.5,
+    letterSpacing: 0.1,
   },
 });

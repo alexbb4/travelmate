@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 
+import { GlassSurface } from '@/components/GlassSurface';
 import { MarkupOverlay } from '@/components/MarkupCanvas';
 import { VoicePlayPill } from '@/components/VoiceAudioBar';
 import type { ReminderRecord, ScrapbookEntry, Trip } from '@/db/repository';
@@ -197,6 +198,7 @@ export function MasonryTimelineView({
               backgroundColor: palette.card,
               borderColor: isLiquid ? palette.glassBorder : palette.border,
               borderTopColor: isLiquid ? palette.glassHighlight : palette.border,
+              transform: [{ rotate: cardTilt }],
             },
           ]}
         >
@@ -354,164 +356,35 @@ export function VerticalSpineView({
 
   const fanCardW = isTablet ? 148 : isCompactPhone ? 96 : 112;
   const fanCardH = isTablet ? 132 : isCompactPhone ? 92 : 104;
+  const fan5CardW = isTablet ? 118 : isCompactPhone ? 74 : 86;
+  const fan5CardH = isTablet ? 116 : isCompactPhone ? 86 : 98;
   const singleCardW = isTablet ? 260 : isCompactPhone ? 186 : 210;
   const singleCardH = isTablet ? 168 : isCompactPhone ? 124 : 138;
   const fanSpread = isTablet ? 76 : isCompactPhone ? 52 : 60;
+  const fan5Spread = isTablet ? 92 : isCompactPhone ? 62 : 70;
 
   const groups = groupEntriesByDate(entries);
-
-  if (isLiquid) {
-    return (
-      <View style={styles.leftTimelineWrap}>
-        <View
-          pointerEvents="none"
-          style={[styles.leftAxisLine, { backgroundColor: palette.border }]}
-        />
-
-        {groups.map((group) => (
-          <View key={group.key} style={styles.leftDaySection}>
-            <View style={styles.leftDayHeader}>
-              <View style={[styles.leftNodeDot, { backgroundColor: palette.accent }]} />
-              <Text style={[styles.leftDayDate, { color: palette.ink }]}>
-                {group.label.toUpperCase()}
-              </Text>
-              <Text style={[styles.leftDayCount, { color: palette.sub }]}>
-                • {group.items.length} {group.items.length === 1 ? 'snap' : 'snaps'}
-              </Text>
-            </View>
-
-            <View style={styles.leftCardsCol}>
-              {group.items.map((entry) => {
-                const timeStr = new Date(entry.createdAt).toLocaleTimeString([], {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                });
-                const tripTag = getTripTag(entry, tripNameMap);
-                const reminder = reminderByTarget[entry.id];
-                const mediaList = parseScrapbookMediaList(entry);
-                const count = mediaList.length;
-                const cover = mediaList[0];
-
-                return (
-                  <Pressable
-                    key={entry.id}
-                    onPress={() => onOpenEntry(entry)}
-                    onLongPress={() => onOpenMenu(entry)}
-                    style={[
-                      styles.heroTimelineCard,
-                      {
-                        height: isTablet ? 186 : 154,
-                        borderColor: palette.glassBorder,
-                      },
-                    ]}
-                  >
-                    <SafePhotoImage
-                      uri={cover.uri}
-                      style={styles.photoFill}
-                      borderRadius={16}
-                    />
-                    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-                      <Svg width="100%" height="100%" preserveAspectRatio="none">
-                        <Defs>
-                          <LinearGradient id={`tlScrim_${entry.id}`} x1="0" y1="0" x2="0" y2="1">
-                            <Stop offset="0" stopColor="#000000" stopOpacity="0.18" />
-                            <Stop offset="0.45" stopColor="#000000" stopOpacity="0.45" />
-                            <Stop offset="1" stopColor="#000000" stopOpacity="0.88" />
-                          </LinearGradient>
-                        </Defs>
-                        <Rect
-                          x="0"
-                          y="0"
-                          width="100%"
-                          height="100%"
-                          fill={`url(#tlScrim_${entry.id})`}
-                        />
-                      </Svg>
-                    </View>
-
-                    {/* Top-right Multi-Photo & Menu */}
-                    <View style={styles.heroTopRow} pointerEvents="box-none">
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        {count > 1 ? (
-                          <View style={styles.heroGlassChip}>
-                            <Text style={styles.heroChipText}>❐ {count}</Text>
-                          </View>
-                        ) : null}
-                        {entry.audioUri ? (
-                          <VoicePlayPill
-                            audioUri={entry.audioUri}
-                            durationSec={entry.audioDurationSec}
-                            variant="pill"
-                          />
-                        ) : null}
-                      </View>
-                      <Pressable
-                        onPress={(e) => {
-                          e.stopPropagation();
-                          onOpenMenu(entry);
-                        }}
-                        hitSlop={8}
-                        style={styles.heroMenuBtn}
-                      >
-                        <Text style={styles.menuDots}>•••</Text>
-                      </Pressable>
-                    </View>
-
-                    {/* Overlay Info */}
-                    <View style={styles.heroOverlayBottom}>
-                      <Text style={styles.heroTitle} numberOfLines={1}>
-                        {entry.isFavorite ? '★ ' : ''}
-                        {entry.title}
-                      </Text>
-                      <Text style={styles.heroTime}>{timeStr}</Text>
-                      <View style={styles.heroMetaRow}>
-                        {entry.locationLabel ? (
-                          <Text style={styles.heroLocText} numberOfLines={1}>
-                            📍 {entry.locationLabel}
-                          </Text>
-                        ) : null}
-                        <Pressable
-                          onPress={(e) => {
-                            e.stopPropagation();
-                            onQuickLinkTrip?.(entry);
-                          }}
-                          hitSlop={6}
-                          style={styles.heroGlassChip}
-                        >
-                          <Text style={styles.heroChipText} numberOfLines={1}>
-                            {tripTag} ▾
-                          </Text>
-                        </Pressable>
-                        {reminder ? (
-                          <Text style={styles.heroReminderText}>⏰</Text>
-                        ) : null}
-                      </View>
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-        ))}
-      </View>
-    );
-  }
 
   return (
     <View style={styles.centerTimelineWrap}>
       {/* Continuous Vertical Spine Down Center */}
       <View
         pointerEvents="none"
-        style={[styles.centerAxisLine, { backgroundColor: palette.border }]}
+        style={[
+          styles.centerAxisLine,
+          { backgroundColor: isLiquid ? palette.glassBorder : palette.border },
+        ]}
       />
 
       {groups.map((group) => (
         <View key={group.key} style={styles.dayGroupSection}>
           {/* Single Day Header Pill Per Day */}
-          <View
+          <GlassSurface
+            variant="glass"
+            borderRadius={999}
             style={[
               styles.nodePill,
-              { backgroundColor: palette.card, borderColor: palette.border },
+              !isLiquid && { backgroundColor: palette.card, borderColor: palette.border },
             ]}
           >
             <View style={[styles.nodeDot, { backgroundColor: palette.accent }]} />
@@ -521,7 +394,7 @@ export function VerticalSpineView({
             <Text style={[styles.nodeCountText, { color: palette.sub }]}>
               • {group.items.length} {group.items.length === 1 ? 'snap' : 'snaps'}
             </Text>
-          </View>
+          </GlassSurface>
 
           {group.items.map((entry) => {
             const timeStr = new Date(entry.createdAt).toLocaleTimeString([], {
@@ -532,7 +405,9 @@ export function VerticalSpineView({
             const reminder = reminderByTarget[entry.id];
             const mediaList = parseScrapbookMediaList(entry);
             const count = mediaList.length;
-            const chosenFront = (frontIndexMap[entry.id] ?? (count >= 3 ? 1 : 0)) % count;
+            const visibleCount = Math.min(count, 5);
+            const defaultFront = visibleCount >= 3 ? Math.floor(visibleCount / 2) : 0;
+            const chosenFront = (frontIndexMap[entry.id] ?? defaultFront) % visibleCount;
 
         const renderCollage = () => {
           if (count === 1) {
@@ -609,21 +484,41 @@ export function VerticalSpineView({
             );
           }
 
-          // 3 or more photos fanned across center dot
-          const displayIndices = [0, 1, 2];
-          const slotDefs = [
-            { dx: -fanSpread, rot: '-7deg' },
-            { dx: 0, rot: '0deg' },
-            { dx: fanSpread, rot: '7deg' },
-          ];
-          const extraCount = count - 3;
+          // 3, 4, or 5+ photos fanned across center axis (+N badge only when > 5)
+          const extraCount = Math.max(0, count - 5);
+          const displayIndices = Array.from({ length: visibleCount }, (_, i) => i);
+          const useWideArc = visibleCount >= 4;
+          const cardW = useWideArc ? fan5CardW : fanCardW;
+          const cardH = useWideArc ? fan5CardH : fanCardH;
+          const slotDefs =
+            visibleCount === 3
+              ? [
+                  { dx: -fanSpread, dy: 4, rot: '-7deg', baseZ: 10 },
+                  { dx: 0, dy: 0, rot: '0deg', baseZ: 14 },
+                  { dx: fanSpread, dy: 4, rot: '7deg', baseZ: 10 },
+                ]
+              : visibleCount === 4
+              ? [
+                  { dx: -fan5Spread * 1.16, dy: 10, rot: '-11deg', baseZ: 10 },
+                  { dx: -fan5Spread * 0.4, dy: 1, rot: '-4deg', baseZ: 13 },
+                  { dx: fan5Spread * 0.4, dy: 1, rot: '4deg', baseZ: 13 },
+                  { dx: fan5Spread * 1.16, dy: 10, rot: '11deg', baseZ: 10 },
+                ]
+              : [
+                  { dx: -fan5Spread * 1.32, dy: 14, rot: '-14deg', baseZ: 8 },
+                  { dx: -fan5Spread * 0.68, dy: 5, rot: '-7deg', baseZ: 12 },
+                  { dx: 0, dy: 0, rot: '0deg', baseZ: 16 },
+                  { dx: fan5Spread * 0.68, dy: 5, rot: '7deg', baseZ: 12 },
+                  { dx: fan5Spread * 1.32, dy: 14, rot: '14deg', baseZ: 8 },
+                ];
 
           return (
-            <View style={[styles.fanStage, { height: fanCardH + 16 }]}>
+            <View style={[styles.fanStage, { height: cardH + (useWideArc ? 26 : 16) }]}>
               {displayIndices.map((photoIdx, slotIdx) => {
                 const p = mediaList[photoIdx];
                 const isFront = chosenFront === photoIdx;
                 const def = slotDefs[slotIdx];
+                const isLast = slotIdx === visibleCount - 1;
                 return (
                   <Pressable
                     key={p.id}
@@ -641,24 +536,32 @@ export function VerticalSpineView({
                     style={[
                       styles.fanCard,
                       {
-                        width: fanCardW,
-                        height: fanCardH,
-                        backgroundColor: palette.card,
-                        borderColor: isFront ? palette.accent : palette.border,
-                        zIndex: isFront ? 25 : 10 + slotIdx,
+                        width: cardW,
+                        height: cardH,
+                        backgroundColor: isLiquid ? '#FFFFFF' : palette.card,
+                        borderColor: isFront ? palette.accent : isLiquid ? 'rgba(255,255,255,0.9)' : palette.border,
+                        zIndex: isFront ? 30 : def.baseZ,
                         transform: [
                           { translateX: def.dx },
+                          { translateY: isFront ? Math.min(def.dy - 4, 0) : def.dy },
                           { rotate: def.rot },
-                          { scale: isFront ? 1.06 : 0.94 },
+                          { scale: isFront ? 1.08 : 0.95 },
                         ],
                       },
                     ]}
                   >
-                    <SafePhotoImage uri={p.uri} style={styles.fanPhoto} borderRadius={12} />
-                    {slotIdx === 2 && extraCount > 0 ? (
-                      <View style={styles.extraCornerBadge}>
+                    <SafePhotoImage uri={p.uri} style={styles.fanPhoto} borderRadius={10} />
+                    {isLast && extraCount > 0 ? (
+                      <Pressable
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          onOpenEntry(entry);
+                        }}
+                        hitSlop={6}
+                        style={styles.extraCornerBadge}
+                      >
                         <Text style={styles.extraCornerText}>+{extraCount}</Text>
-                      </View>
+                      </Pressable>
                     ) : null}
                   </Pressable>
                 );
@@ -670,28 +573,35 @@ export function VerticalSpineView({
         return (
           <View key={entry.id} style={styles.centerNodeBlock}>
             {/* Time Pill on Spine (Day Header is shown once above group) */}
-            <View
+            <GlassSurface
+              variant="glass"
+              borderRadius={999}
               style={[
                 styles.timeBadgePill,
-                { backgroundColor: palette.tile, borderColor: palette.border },
+                !isLiquid && { backgroundColor: palette.tile, borderColor: palette.border },
               ]}
             >
               <Text style={[styles.timeBadgeText, { color: palette.sub }]}>
                 {timeStr}
-                {count > 1 ? ` • ❐ ${count}` : ''}
+                {count > 1 ? ` • ${count} photos` : ''}
               </Text>
-            </View>
+            </GlassSurface>
 
             {/* Fanned Photo Collage Centered on Spine */}
             {renderCollage()}
 
-            {/* Compact Info Card Directly Below Collage */}
+            {/* Compact Frosted Info Card Directly Below Collage (Option 2) */}
             <Pressable
               onPress={() => onOpenEntry(entry)}
               onLongPress={() => onOpenMenu(entry)}
+              style={{ width: '100%', alignItems: 'center' }}
+            >
+            <GlassSurface
+              variant="card"
+              borderRadius={16}
               style={[
                 styles.nodeInfoCard,
-                { backgroundColor: palette.card, borderColor: palette.border },
+                !isLiquid && { backgroundColor: palette.card, borderColor: palette.border },
               ]}
             >
               <View style={styles.titleRow}>
@@ -757,6 +667,7 @@ export function VerticalSpineView({
                   ) : null}
                 </View>
               ) : null}
+            </GlassSurface>
             </Pressable>
           </View>
         );

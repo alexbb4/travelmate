@@ -17,6 +17,7 @@ import {
   FeedSkeletonLoader,
   LoadMoreFooter,
 } from '@/components/AppLoader';
+import { BackButton } from '@/components/BackButton';
 import { ConfirmDialog, type ConfirmDialogState } from '@/components/ConfirmDialog';
 import { CameraIcon, SearchIcon, SlidersIcon } from '@/components/GlassIcons';
 import { GlassSurface } from '@/components/GlassSurface';
@@ -303,31 +304,46 @@ export default function ScrapbookScreen() {
 
   const headerInner = (
     <View>
+      {/* Spacious 3-Row Header */}
       <View
         style={[
           styles.header,
           containerBound,
-          { paddingHorizontal: horizontalPadding },
+          { paddingHorizontal: horizontalPadding, paddingBottom: 8 },
         ]}
       >
-        <View style={{ flexShrink: 0 }}>
-          <Text
-            style={[
-              styles.title,
-              { color: palette.ink },
-              isCompactPhone && { fontSize: 19 },
-            ]}
-            numberOfLines={1}
-          >
-            Memories
-          </Text>
-          <Text style={[styles.subtitle, { color: palette.sub }]}>
-            {visibleEntries.length}{' '}
-            {visibleEntries.length === 1 ? 'memory' : 'memories'}
-          </Text>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={[styles.eyebrow, { color: palette.muted }]}>TRAVELMATE</Text>
+          <View style={styles.titleRow}>
+            <Text
+              style={[
+                styles.title,
+                { color: palette.ink },
+                isCompactPhone && { fontSize: 22 },
+              ]}
+              numberOfLines={1}
+            >
+              Memories
+            </Text>
+            <View
+              style={[
+                styles.countBadge,
+                {
+                  backgroundColor:
+                    palette.mode === 'dark'
+                      ? 'rgba(255,255,255,0.12)'
+                      : 'rgba(15,23,42,0.07)',
+                },
+              ]}
+            >
+              <Text style={[styles.countBadgeText, { color: palette.sub }]}>
+                {visibleEntries.length}
+              </Text>
+            </View>
+          </View>
         </View>
 
-        <View style={[styles.headerControls, isCompactPhone && { gap: 4 }]}>
+        <View style={styles.headerControls}>
           {visibleEntries.length > 0 ? (
             <Pressable
               onPress={() =>
@@ -340,70 +356,13 @@ export default function ScrapbookScreen() {
                   },
                 })
               }
-              style={[
-                styles.reelPlayBtn,
-                isLiquid
-                  ? { backgroundColor: 'transparent', borderColor: 'transparent', borderWidth: 0 }
-                  : { backgroundColor: palette.tile, borderColor: palette.glassBorder },
-              ]}
+              accessibilityLabel="Play Story Reel"
             >
-              <Text style={[styles.reelPlayText, { color: palette.sub }]}>▶ Reel</Text>
+              <GlassSurface borderRadius={999} style={styles.circleIconBtn}>
+                <Text style={{ fontSize: 13, color: palette.ink, marginLeft: 2 }}>▶</Text>
+              </GlassSurface>
             </Pressable>
           ) : null}
-          <ScrapbookViewSwitcher
-            mode={scrapbookViewMode}
-            onChange={(next) => setScrapbookViewMode(next)}
-          />
-          <Pressable
-            onPress={() => handleCapture('camera')}
-            accessibilityLabel="Quick Snap Photo"
-            style={[
-              styles.camBtn,
-              isLiquid
-                ? { backgroundColor: 'transparent', borderColor: 'transparent', borderWidth: 0 }
-                : { backgroundColor: palette.tile, borderColor: palette.glassBorder },
-            ]}
-          >
-            <CameraIcon color={palette.ink} size={18} />
-          </Pressable>
-        </View>
-      </View>
-
-      {/* Compact Search Bar + Filter Drawer Trigger */}
-      <View
-        style={[
-          styles.searchWrap,
-          containerBound,
-          { paddingHorizontal: horizontalPadding, paddingBottom: 10 },
-        ]}
-      >
-        <View style={styles.searchRow}>
-          <GlassSurface borderRadius={14} style={[styles.searchBox, { flex: 1 }]}>
-            <SearchIcon
-              color={
-                palette.mode === 'dark'
-                  ? 'rgba(248, 250, 252, 0.68)'
-                  : 'rgba(15, 23, 42, 0.52)'
-              }
-              size={15}
-            />
-            <TextInput
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              placeholder="Search memories..."
-              placeholderTextColor={
-                palette.mode === 'dark'
-                  ? 'rgba(248, 250, 252, 0.62)'
-                  : 'rgba(15, 23, 42, 0.50)'
-              }
-              style={[styles.searchInput, { color: palette.ink }]}
-            />
-            {searchQuery ? (
-              <Pressable onPress={() => setSearchQuery('')} hitSlop={8}>
-                <Text style={[styles.clearText, { color: palette.sub }]}>✕</Text>
-              </Pressable>
-            ) : null}
-          </GlassSurface>
 
           {(() => {
             const activeCount =
@@ -411,12 +370,14 @@ export default function ScrapbookScreen() {
               (favoritesOnly ? 1 : 0) +
               (vibeFilter ? 1 : 0);
             return (
-              <Pressable onPress={() => setFilterSheetOpen(true)}>
+              <Pressable
+                onPress={() => setFilterSheetOpen(true)}
+                accessibilityLabel="Filter Memories"
+              >
                 <GlassSurface
-                  borderRadius={14}
+                  borderRadius={999}
                   style={[
-                    styles.filterBtn,
-                    { flexDirection: 'row', alignItems: 'center', gap: 5 },
+                    styles.circleIconBtn,
                     activeCount > 0 && {
                       backgroundColor: palette.accentSoft,
                       borderColor: palette.accent,
@@ -428,28 +389,67 @@ export default function ScrapbookScreen() {
                     size={16}
                   />
                   {activeCount > 0 ? (
-                    <Text style={[styles.filterBtnText, { color: palette.accent }]}>
-                      ({activeCount})
-                    </Text>
+                    <View
+                      style={[
+                        styles.filterActiveDot,
+                        { backgroundColor: palette.accent },
+                      ]}
+                    />
                   ) : null}
                 </GlassSurface>
               </Pressable>
             );
           })()}
         </View>
+      </View>
+
+      {/* Row 2: Full-Width Search Pill + Row 3: Segmented View Switcher */}
+      <View
+        style={[
+          styles.searchWrap,
+          containerBound,
+          { paddingHorizontal: horizontalPadding, paddingBottom: 10, gap: 10 },
+        ]}
+      >
+        <GlassSurface borderRadius={999} style={[styles.searchBox, { width: '100%' }]}>
+          <SearchIcon
+            color={
+              palette.mode === 'dark'
+                ? 'rgba(248, 250, 252, 0.68)'
+                : 'rgba(15, 23, 42, 0.52)'
+            }
+            size={15}
+          />
+          <TextInput
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder="Search memories..."
+            placeholderTextColor={
+              palette.mode === 'dark'
+                ? 'rgba(248, 250, 252, 0.62)'
+                : 'rgba(15, 23, 42, 0.50)'
+            }
+            style={[styles.searchInput, { color: palette.ink }]}
+          />
+          {searchQuery ? (
+            <Pressable onPress={() => setSearchQuery('')} hitSlop={8}>
+              <Text style={[styles.clearText, { color: palette.sub }]}>✕</Text>
+            </Pressable>
+          ) : null}
+        </GlassSurface>
+
+        <ScrapbookViewSwitcher
+          mode={scrapbookViewMode}
+          variant="segmented"
+          onChange={(next) => setScrapbookViewMode(next)}
+        />
 
         {filterId !== 'all' ? (() => {
           const filteredTrip = filterId !== 'everyday' ? tripNameMap[filterId] : null;
-          const backLabel =
-            returnFrom === 'trip' && filteredTrip
-              ? `← Back to ${filteredTrip.title}`
-              : returnFrom === 'trips' || filteredTrip
-                ? '← Trips'
-                : '← Back';
-
           return (
             <View style={styles.tripContextRow}>
-              <Pressable
+              <BackButton
+                size={34}
                 onPress={() => {
                   if (returnFrom === 'trip' && filteredTrip) {
                     router.push({
@@ -460,13 +460,7 @@ export default function ScrapbookScreen() {
                     router.navigate('/(tabs)/trips');
                   }
                 }}
-              >
-                <GlassSurface borderRadius={999} style={styles.tripBackPill}>
-                  <Text style={[styles.tripBackText, { color: palette.ink }]}>
-                    {backLabel}
-                  </Text>
-                </GlassSurface>
-              </Pressable>
+              />
 
               {filteredTrip ? (
                 <Pressable
@@ -519,7 +513,7 @@ export default function ScrapbookScreen() {
   return (
     <View style={[styles.safe, { backgroundColor: palette.bg }]}>
       <LiquidBackdrop />
-      {floatHeaderNow ? (
+      {scrapbookViewMode === 'map' ? null : floatHeaderNow ? (
         <View
           onLayout={(e) => {
             const h = Math.round(e.nativeEvent.layout.height);
@@ -569,6 +563,8 @@ export default function ScrapbookScreen() {
             vibeFilter={vibeFilter}
             searchQuery={searchQuery}
             refreshNonce={refreshNonce}
+            viewMode={scrapbookViewMode}
+            onChangeViewMode={(next) => setScrapbookViewMode(next)}
             onOpenEntry={handleOpenEntry}
           />
         </View>
@@ -703,12 +699,12 @@ export default function ScrapbookScreen() {
         <Pressable
           style={[
             styles.sheetBackdrop,
-            { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.20)' : 'rgba(0,0,0,0.55)' },
+            { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.48)' : 'rgba(2, 6, 16, 0.72)' },
           ]}
           onPress={() => setFilterSheetOpen(false)}
         >
           <Pressable onPress={(e) => e.stopPropagation()}>
-            <GlassSurface variant="card" borderRadius={24} style={styles.sheetCard}>
+            <GlassSurface variant="modal" borderRadius={24} style={styles.sheetCard}>
             <View style={styles.sheetHead}>
               <Text style={[styles.sheetTitle, { color: palette.ink }]}>
                 🎛️ Filter Memories
@@ -878,11 +874,44 @@ const styles = StyleSheet.create({
   header: {
     paddingHorizontal: 18,
     paddingTop: 8,
-    paddingBottom: 8,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
+  },
+  eyebrow: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+    marginBottom: 1,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  countBadge: {
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  countBadgeText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  circleIconBtn: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterActiveDot: {
+    position: 'absolute',
+    top: 7,
+    right: 7,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
   },
   title: { fontSize: 22, fontWeight: '900', letterSpacing: -0.4 },
   subtitle: { fontSize: 11, fontWeight: '600', marginTop: 1 },

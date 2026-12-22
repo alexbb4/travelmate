@@ -15,6 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppLoadingOverlay } from '@/components/AppLoader';
+import { BackButton } from '@/components/BackButton';
 import { ConfirmDialog, type ConfirmDialogState } from '@/components/ConfirmDialog';
 import { GlassSurface } from '@/components/GlassSurface';
 import { LiquidBackdrop } from '@/components/LiquidBackdrop';
@@ -360,11 +361,7 @@ export default function ScrapbookGalleryViewScreen() {
       <LiquidBackdrop />
       {/* Top Frosted Header */}
       <View style={styles.topBar}>
-        <Pressable onPress={() => router.back()}>
-          <GlassSurface borderRadius={999} style={styles.frostedPill}>
-            <Text style={[styles.frostedText, { color: palette.ink }]}>← Back</Text>
-          </GlassSurface>
-        </Pressable>
+        <BackButton onPress={() => router.back()} />
 
         <View style={styles.topRight}>
           <Pressable onPress={handleToggleFavorite}>

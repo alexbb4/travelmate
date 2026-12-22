@@ -74,12 +74,12 @@ export function ScrapbookCardActions({
       <Pressable
         style={[
           styles.backdrop,
-          { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.20)' : 'rgba(0,0,0,0.52)' },
+          { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.48)' : 'rgba(2, 6, 16, 0.72)' },
         ]}
         onPress={onClose}
       >
         <Pressable onPress={(e) => e.stopPropagation()}>
-          <GlassSurface variant="card" borderRadius={24} style={styles.sheet}>
+          <GlassSurface variant="modal" borderRadius={24} style={styles.sheet}>
           <View style={[styles.handle, { backgroundColor: palette.border }]} />
 
           <View style={styles.previewRow}>

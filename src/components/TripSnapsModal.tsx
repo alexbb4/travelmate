@@ -121,12 +121,12 @@ export function TripSnapsModal({
       <Pressable
         style={[
           styles.backdrop,
-          { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.20)' : 'rgba(0,0,0,0.52)' },
+          { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.48)' : 'rgba(2, 6, 16, 0.72)' },
         ]}
         onPress={onClose}
       >
         <Pressable onPress={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: 640, maxHeight: '85%', alignSelf: 'center' }}>
-          <GlassSurface variant="card" borderRadius={22} style={styles.sheet}>
+          <GlassSurface variant="modal" borderRadius={22} style={styles.sheet}>
           <View style={styles.header}>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={[styles.title, { color: palette.ink }]} numberOfLines={1}>

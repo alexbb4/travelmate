@@ -230,4 +230,20 @@ describe('settlement', () => {
       { fromPersonId: 'priya', toPersonId: 'alex', amountMinor: 55000, currencyCode: 'USD' },
     ]);
   });
+
+  it('recalculates total spend and transfers cleanly after deleting an expense', () => {
+    const remaining = baseExpenses.filter((e) => e.id !== 'e2');
+    const [inr] = summarizeTripByCurrency({
+      expenses: remaining,
+      settlements: [],
+      memberIds: ['alex', 'sam', 'priya'],
+      ownerPersonId: 'alex',
+    });
+
+    expect(inr.totalSpendMinor).toBe(120000);
+    expect(inr.ownerNetMinor).toBe(60000);
+    expect(inr.transfers).toEqual([
+      { fromPersonId: 'sam', toPersonId: 'alex', amountMinor: 60000, currencyCode: 'INR' },
+    ]);
+  });
 });

@@ -33,12 +33,12 @@ export function TripTagModal({
       <Pressable
         style={[
           styles.backdrop,
-          { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.20)' : 'rgba(0,0,0,0.52)' },
+          { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.48)' : 'rgba(2, 6, 16, 0.72)' },
         ]}
         onPress={onClose}
       >
         <Pressable onPress={(e) => e.stopPropagation()}>
-          <GlassSurface variant="card" borderRadius={22} style={styles.card}>
+          <GlassSurface variant="modal" borderRadius={22} style={styles.card}>
           <View style={styles.header}>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={[styles.title, { color: palette.ink }]} numberOfLines={1}>

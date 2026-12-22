@@ -1,7 +1,7 @@
 import * as Print from 'expo-print';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Sharing from 'expo-sharing';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Image,
   Linking,
@@ -22,6 +22,7 @@ import { KeyboardAwareContainer } from '@/components/KeyboardAwareContainer';
 import { LiquidBackdrop } from '@/components/LiquidBackdrop';
 import { PersonAvatar } from '@/components/PersonAvatar';
 import { TripMembersModal } from '@/components/TripMembersModal';
+import { BackButton } from '@/components/BackButton';
 import { TripRecapModal } from '@/components/TripRecapModal';
 import { TripSnapsModal } from '@/components/TripSnapsModal';
 import { TripToolsHub } from '@/components/TripToolsHub';
@@ -29,6 +30,7 @@ import { saveFileToUserFolder, saveImageToGallery } from '@/services/media';
 import { computeBudgetStatus } from '@/domain/tripInsights';
 import {
   createSettlement,
+  deleteExpense,
   deleteSettlement,
   getTripById,
   getTripMembers,
@@ -65,7 +67,7 @@ export default function SettleUpScreen() {
   const { palette, themeSpec, ownerPersonId } = useAppTheme();
   const { formMaxWidth, horizontalPadding } = useResponsive();
   const router = useRouter();
-  const { id: tripId } = useLocalSearchParams<{ id: string }>();
+  const { id: tripId, tab: paramTab } = useLocalSearchParams<{ id: string; tab?: string }>();
   const useGlass = themeSpec.surface.useBlur;
 
   const [trip, setTrip] = useState<Trip | null>(null);
@@ -74,6 +76,15 @@ export default function SettleUpScreen() {
   const [snapsModalOpen, setSnapsModalOpen] = useState(false);
   const [membersModalOpen, setMembersModalOpen] = useState(false);
   const [recapModalOpen, setRecapModalOpen] = useState(false);
+  const [detailTab, setDetailTab] = useState<'overview' | 'bills' | 'tools'>(
+    paramTab === 'bills' || paramTab === 'tools' ? paramTab : 'overview'
+  );
+
+  useEffect(() => {
+    if (paramTab === 'bills' || paramTab === 'tools' || paramTab === 'overview') {
+      setDetailTab(paramTab);
+    }
+  }, [paramTab]);
   const [receiptPreview, setReceiptPreview] = useState<{ title: string; uri: string } | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [includePhotosInPdf, setIncludePhotosInPdf] = useState(true);
@@ -216,6 +227,19 @@ export default function SettleUpScreen() {
     });
   };
 
+  const handleDeleteExpense = (exp: ExpenseRecord) => {
+    setConfirmDialog({
+      title: 'Delete Bill?',
+      message: `Remove "${exp.title}" (${formatMinorAmount(exp.amountMinor, exp.currencyCode)})? Totals and settlements will recalculate automatically.`,
+      confirmLabel: 'Delete',
+      destructive: true,
+      onConfirm: async () => {
+        await deleteExpense(exp.id);
+        await loadData();
+      },
+    });
+  };
+
   const handleShareWhatsApp = async () => {
     setChannel('whatsapp');
     const url = buildWhatsAppUrl(whatsAppText);
@@ -258,7 +282,16 @@ export default function SettleUpScreen() {
     if (!trip || pdfBusy) return;
     setPdfBusy(true);
     try {
-      const linkedSnaps = allScrapbook.filter((s) => s.tripId === trip.id);
+      const linkedSnaps = allScrapbook
+        .filter((s) => s.tripId === trip.id)
+        .map((s) => ({
+          title: s.title,
+          locationLabel: s.locationLabel,
+          caption: s.caption,
+          imageUri: s.imageUri,
+          createdAt: s.createdAt,
+          isFavorite: s.isFavorite,
+        }));
       const dateLabel =
         trip.startDate || trip.endDate
           ? `${trip.startDate ?? ''} ${trip.endDate ? `– ${trip.endDate}` : ''}`.trim()
@@ -319,21 +352,8 @@ export default function SettleUpScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: palette.bg }]}>
       <LiquidBackdrop />
       <View style={[styles.topBar, boundStyle, { paddingHorizontal: horizontalPadding }]}>
-        <Pressable onPress={() => router.back()}>
-          <GlassSurface borderRadius={999} style={styles.pillBtn}>
-            <Text style={[styles.pillBtnText, { color: palette.ink }]}>← Trips</Text>
-          </GlassSurface>
-        </Pressable>
-        <View style={{ flex: 1, minWidth: 0, alignItems: 'center', paddingHorizontal: 6 }}>
-          <Text style={[styles.headerTitle, { color: palette.ink, flex: 0 }]} numberOfLines={1}>
-            {trip ? `${trip.emoji} ${trip.title}` : 'Trip Settlement'}
-          </Text>
-          {trip ? (
-            <Text style={{ fontSize: 10.5, fontWeight: '600', color: palette.sub }} numberOfLines={1}>
-              {tripDateText} • {members.length} {members.length === 1 ? 'person' : 'people'}
-            </Text>
-          ) : null}
-        </View>
+        <BackButton fallbackHref="/(tabs)/trips" onPress={() => router.back()} />
+        <View style={{ flex: 1, minWidth: 0 }} />
         <View style={styles.topRightActions}>
           <Pressable onPress={() => setRecapModalOpen(true)}>
             <GlassSurface borderRadius={999} style={styles.pillBtn}>
@@ -374,98 +394,147 @@ export default function SettleUpScreen() {
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
       >
-        {trip?.budgetCapMinor && trip.budgetCapMinor > 0 ? (() => {
-          const spent =
-            summaries.find((s) => s.currencyCode === trip.defaultCurrency)?.totalSpendMinor ?? 0;
-          const b = computeBudgetStatus(trip.budgetCapMinor, spent);
+        {/* Calm Unified Hero Card */}
+        {trip ? (() => {
+          const heroSpent =
+            summaries.find((s) => s.currencyCode === trip.defaultCurrency)?.totalSpendMinor ??
+            summaries[0]?.totalSpendMinor ??
+            0;
+          const heroCur =
+            summaries.find((s) => s.currencyCode === trip.defaultCurrency)?.currencyCode ??
+            trip.defaultCurrency;
+          const b =
+            trip.budgetCapMinor && trip.budgetCapMinor > 0
+              ? computeBudgetStatus(trip.budgetCapMinor, heroSpent)
+              : null;
           const barColor =
-            b.tone === 'over'
+            b?.tone === 'over'
               ? palette.danger
-              : b.tone === 'warning'
-              ? palette.warm
-              : palette.accent;
+              : b?.tone === 'warning'
+                ? palette.warm
+                : palette.accent;
           return (
-            <GlassSurface variant="card" borderRadius={18} style={styles.card}>
-              <View style={styles.cardHeader}>
-                <Text style={[styles.sectionLabel, { color: palette.muted }]}>
-                  🎯 TRIP BUDGET CAP
-                </Text>
-                <Text style={{ color: barColor, fontSize: 12, fontWeight: '900' }}>
-                  {b.tone === 'over'
-                    ? `Over by ${formatMinorAmount(Math.abs(b.remainingMinor), trip.defaultCurrency)}`
-                    : `${b.percentUsed}% Used`}
-                </Text>
-              </View>
-              <Text style={{ color: palette.ink, fontSize: 17, fontWeight: '900' }}>
-                {formatMinorAmount(b.spentMinor, trip.defaultCurrency)}{' '}
-                <Text style={{ color: palette.sub, fontSize: 12, fontWeight: '600' }}>
-                  / {formatMinorAmount(b.capMinor, trip.defaultCurrency)}
-                </Text>
+            <GlassSurface variant="card" borderRadius={22} style={styles.heroCard}>
+              <Text style={[styles.heroTitle, { color: palette.ink }]} numberOfLines={1}>
+                {trip.emoji} {trip.title}
               </Text>
-              <View
-                style={{
-                  height: 8,
-                  borderRadius: 999,
-                  backgroundColor: useGlass ? palette.glassStrong : palette.tile,
-                  overflow: 'hidden',
-                }}
-              >
-                <View
-                  style={{
-                    height: '100%',
-                    borderRadius: 999,
-                    backgroundColor: barColor,
-                    width: `${Math.min(100, b.percentUsed)}%`,
-                  }}
-                />
+              <Text style={[styles.heroDate, { color: palette.sub }]}>{tripDateText}</Text>
+
+              <View style={styles.heroSpendRow}>
+                <Text style={[styles.heroAmount, { color: palette.ink }]}>
+                  {formatMinorAmount(heroSpent, heroCur)}
+                </Text>
+                <Text style={[styles.heroSpentLbl, { color: palette.sub }]}>spent</Text>
+              </View>
+
+              {b ? (
+                <View style={{ gap: 5 }}>
+                  <View style={styles.heroBarTrack}>
+                    <View
+                      style={{
+                        height: '100%',
+                        borderRadius: 999,
+                        backgroundColor: barColor,
+                        width: `${Math.min(100, b.percentUsed)}%`,
+                      }}
+                    />
+                  </View>
+                  <Text style={[styles.heroBudgetMeta, { color: palette.sub }]}>
+                    {b.tone === 'over'
+                      ? `Over budget by ${formatMinorAmount(Math.abs(b.remainingMinor), heroCur)}`
+                      : `${b.percentUsed}% of ${formatMinorAmount(b.capMinor, heroCur)}`}
+                  </Text>
+                </View>
+              ) : null}
+
+              <View style={styles.heroMembersRow}>
+                <View style={styles.avatarStack}>
+                  {members.slice(0, 5).map((m, idx) => (
+                    <View
+                      key={m.id}
+                      style={[
+                        styles.avatarRing,
+                        {
+                          marginLeft: idx === 0 ? 0 : -8,
+                          borderColor: palette.mode === 'dark' ? '#0B1220' : '#FFFFFF',
+                        },
+                      ]}
+                    >
+                      <PersonAvatar name={m.name} color={m.avatarColor} size={28} />
+                    </View>
+                  ))}
+                </View>
+                <Pressable
+                  onPress={() => setMembersModalOpen(true)}
+                  style={[styles.heroAddBtn, { backgroundColor: palette.accentSoft, borderColor: palette.accent }]}
+                >
+                  <Text style={[styles.heroAddText, { color: palette.accent }]}>
+                    + Add ({members.length})
+                  </Text>
+                </Pressable>
               </View>
             </GlassSurface>
           );
         })() : null}
 
-        {trip ? (
-          <GlassSurface variant="card" borderRadius={18} style={styles.card}>
-            <View style={styles.cardHeader}>
-              <Text style={[styles.sectionLabel, { color: palette.muted }]}>
-                TRIP MEMBERS ({members.length})
-              </Text>
+        {/* Clean 3-Tab Segmented Switcher */}
+        <View
+          style={[
+            styles.segBar,
+            {
+              backgroundColor:
+                palette.mode === 'dark'
+                  ? 'rgba(255,255,255,0.08)'
+                  : 'rgba(15,23,42,0.06)',
+              borderColor:
+                palette.mode === 'dark'
+                  ? 'rgba(255,255,255,0.14)'
+                  : 'rgba(255,255,255,0.72)',
+            },
+          ]}
+        >
+          {(
+            [
+              { id: 'overview' as const, label: 'Overview' },
+              { id: 'bills' as const, label: `Bills (${expenses.length})` },
+              { id: 'tools' as const, label: 'Tools' },
+            ]
+          ).map((tab) => {
+            const active = detailTab === tab.id;
+            return (
               <Pressable
-                onPress={() => setMembersModalOpen(true)}
-                style={[styles.paidBtn, { backgroundColor: palette.accentSoft }]}
+                key={tab.id}
+                onPress={() => setDetailTab(tab.id)}
+                style={[
+                  styles.segBtn,
+                  active && [
+                    styles.segBtnActive,
+                    {
+                      backgroundColor:
+                        palette.mode === 'dark'
+                          ? 'rgba(255,255,255,0.18)'
+                          : 'rgba(255,255,255,0.95)',
+                    },
+                  ],
+                ]}
               >
-                <Text style={[styles.paidBtnText, { color: palette.accent }]}>
-                  + Add Member
+                <Text
+                  style={[
+                    styles.segText,
+                    {
+                      color: active ? palette.ink : palette.sub,
+                      fontWeight: active ? '800' : '600',
+                    },
+                  ]}
+                >
+                  {tab.label}
                 </Text>
               </Pressable>
-            </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-              {members.map((m) => (
-                <Pressable
-                  key={m.id}
-                  onPress={() => setMembersModalOpen(true)}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 6,
-                    paddingHorizontal: 10,
-                    paddingVertical: 6,
-                    borderRadius: 999,
-                    backgroundColor: useGlass ? palette.glassStrong : palette.tile,
-                    borderWidth: 1,
-                    borderColor: useGlass ? palette.glassBorder : palette.border,
-                  }}
-                >
-                  <PersonAvatar name={m.name} color={m.avatarColor} size={24} />
-                  <Text style={{ fontSize: 12, fontWeight: '800', color: palette.ink }}>
-                    {m.name}
-                  </Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-          </GlassSurface>
-        ) : null}
+            );
+          })}
+        </View>
 
-        {trip ? (
+        {detailTab === 'tools' && trip ? (
           <TripToolsHub
             trip={trip}
             expenses={expenses}
@@ -479,8 +548,9 @@ export default function SettleUpScreen() {
             }
           />
         ) : null}
-        {/* Per-currency Settlement Cards */}
-        {summaries.length === 0 ? (
+        {/* Per-currency Settlement Cards (Overview Tab) */}
+        {detailTab === 'overview' ? (
+        summaries.length === 0 ? (
           <GlassSurface variant="card" borderRadius={18} style={styles.card}>
             <Text style={[styles.emptyText, { color: palette.sub }]}>
               No expenses yet. Tap + Bill to add the first expense.
@@ -563,9 +633,12 @@ export default function SettleUpScreen() {
               )}
             </GlassSurface>
           ))
-        )}
+        )
+        ) : null}
 
-        {/* Share Channels + Reminder */}
+        {/* Share Channels + Reminder (Tools Tab) */}
+        {detailTab === 'tools' ? (
+        <>
         <View style={styles.shareGrid}>
           <Pressable
             onPress={handleShareWhatsApp}
@@ -698,9 +771,11 @@ export default function SettleUpScreen() {
             </Text>
           </View>
         </GlassSurface>
+        </>
+        ) : null}
 
-        {/* Recorded Settlements History */}
-        {settlements.length > 0 ? (
+        {/* Recorded Settlements History (Bills Tab) */}
+        {detailTab === 'bills' && settlements.length > 0 ? (
           <GlassSurface variant="card" borderRadius={18} style={styles.card}>
             <Text style={[styles.sectionLabel, { color: palette.muted }]}>
               RECORDED SETTLEMENTS ({settlements.length})
@@ -732,7 +807,7 @@ export default function SettleUpScreen() {
         ) : null}
 
         {/* Per-currency Member Breakdown (Paid − Share = Net) */}
-        {summaries.map((summary) => {
+        {detailTab === 'overview' ? summaries.map((summary) => {
           const rows = getMemberBreakdown(
             summary,
             members.map((m) => m.id)
@@ -796,68 +871,117 @@ export default function SettleUpScreen() {
               })}
             </GlassSurface>
           );
-        })}
+        }) : null}
 
-        {/* Expense Log */}
-        {expenses.length > 0 ? (
-          <GlassSurface variant="card" borderRadius={18} style={styles.card}>
-            <Text style={[styles.sectionLabel, { color: palette.muted }]}>
-              EXPENSES ({expenses.length}) • TAP TO EDIT
-            </Text>
-            {expenses.map((exp) => (
+        {/* Expense Log (Bills Tab) */}
+        {detailTab === 'bills' ? (
+          expenses.length === 0 ? (
+            <GlassSurface variant="card" borderRadius={18} style={styles.card}>
+              <Text style={[styles.emptyText, { color: palette.sub }]}>
+                No bills yet for this trip.
+              </Text>
               <Pressable
-                key={exp.id}
                 onPress={() =>
                   router.push({
                     pathname: '/expense/add',
-                    params: { tripId, expenseId: exp.id },
+                    params: { tripId },
                   })
                 }
                 style={[
-                  styles.historyRow,
-                  { backgroundColor: useGlass ? palette.glassStrong : palette.tile },
+                  styles.paidBtn,
+                  { backgroundColor: palette.accent, alignSelf: 'center', marginTop: 12 },
                 ]}
               >
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={[styles.historyTitle, { color: palette.ink }]}>
-                    {exp.title} • {formatMinorAmount(exp.amountMinor, exp.currencyCode)}
-                  </Text>
-                  <Text style={[styles.historySub, { color: palette.sub }]}>
-                    Paid by {peopleById[exp.paidByPersonId]?.name ?? exp.paidByPersonId} • Split{' '}
-                    {exp.splits.length} of {members.length} ({exp.splitMode})
-                  </Text>
-                </View>
-                {exp.scrapbookEntryId ? (
-                  <Pressable
-                    onPress={(e) => {
-                      e.stopPropagation();
-                      router.push({
-                        pathname: '/scrapbook/view/[id]',
-                        params: { id: exp.scrapbookEntryId! },
-                      });
-                    }}
-                    hitSlop={6}
-                    style={[styles.receiptChip, { backgroundColor: palette.warmSoft }]}
-                  >
-                    <Text style={[styles.receiptChipText, { color: palette.warm }]}>📸</Text>
-                  </Pressable>
-                ) : null}
-                {exp.receiptUri ? (
-                  <Pressable
-                    onPress={(e) => {
-                      e.stopPropagation();
-                      setReceiptPreview({ title: exp.title, uri: exp.receiptUri! });
-                    }}
-                    hitSlop={6}
-                    style={[styles.receiptChip, { backgroundColor: palette.accentSoft }]}
-                  >
-                    <Text style={[styles.receiptChipText, { color: palette.accent }]}>🧾</Text>
-                  </Pressable>
-                ) : null}
-                <Text style={[styles.editLink, { color: palette.accent }]}>Edit ▸</Text>
+                <Text style={[styles.paidBtnText, { color: palette.accentInk }]}>
+                  + Add First Bill
+                </Text>
               </Pressable>
-            ))}
-          </GlassSurface>
+            </GlassSurface>
+          ) : (
+            <GlassSurface variant="card" borderRadius={18} style={styles.card}>
+              <View style={styles.cardHeader}>
+                <Text style={[styles.sectionLabel, { color: palette.muted }]}>
+                  EXPENSES ({expenses.length}) • TAP TO EDIT
+                </Text>
+                <Pressable
+                  onPress={() =>
+                    router.push({
+                      pathname: '/expense/add',
+                      params: { tripId },
+                    })
+                  }
+                  style={[styles.paidBtn, { backgroundColor: palette.accentSoft }]}
+                >
+                  <Text style={[styles.paidBtnText, { color: palette.accent }]}>
+                    + Add Bill
+                  </Text>
+                </Pressable>
+              </View>
+              {expenses.map((exp) => (
+                <Pressable
+                  key={exp.id}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/expense/add',
+                      params: { tripId, expenseId: exp.id },
+                    })
+                  }
+                  style={[
+                    styles.historyRow,
+                    { backgroundColor: useGlass ? palette.glassStrong : palette.tile },
+                  ]}
+                >
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={[styles.historyTitle, { color: palette.ink }]}>
+                      {exp.title} • {formatMinorAmount(exp.amountMinor, exp.currencyCode)}
+                    </Text>
+                    <Text style={[styles.historySub, { color: palette.sub }]}>
+                      Paid by {peopleById[exp.paidByPersonId]?.name ?? exp.paidByPersonId} • Split{' '}
+                      {exp.splits.length} of {members.length} ({exp.splitMode})
+                    </Text>
+                  </View>
+                  {exp.scrapbookEntryId ? (
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        router.push({
+                          pathname: '/scrapbook/view/[id]',
+                          params: { id: exp.scrapbookEntryId! },
+                        });
+                      }}
+                      hitSlop={6}
+                      style={[styles.receiptChip, { backgroundColor: palette.warmSoft }]}
+                    >
+                      <Text style={[styles.receiptChipText, { color: palette.warm }]}>📸</Text>
+                    </Pressable>
+                  ) : null}
+                  {exp.receiptUri ? (
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        setReceiptPreview({ title: exp.title, uri: exp.receiptUri! });
+                      }}
+                      hitSlop={6}
+                      style={[styles.receiptChip, { backgroundColor: palette.accentSoft }]}
+                    >
+                      <Text style={[styles.receiptChipText, { color: palette.accent }]}>🧾</Text>
+                    </Pressable>
+                  ) : null}
+                  <Pressable
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      handleDeleteExpense(exp);
+                    }}
+                    hitSlop={6}
+                    style={[styles.receiptChip, { backgroundColor: palette.dangerSoft }]}
+                  >
+                    <Text style={[styles.receiptChipText, { color: palette.danger }]}>🗑️</Text>
+                  </Pressable>
+                  <Text style={[styles.editLink, { color: palette.accent }]}>Edit ▸</Text>
+                </Pressable>
+              ))}
+            </GlassSurface>
+          )
         ) : null}
       </ScrollView>
       </KeyboardAwareContainer>
@@ -897,7 +1021,7 @@ export default function SettleUpScreen() {
           <Pressable
             style={[
               styles.modalBackdrop,
-              { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.20)' : 'rgba(0,0,0,0.6)' },
+              { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.48)' : 'rgba(2, 6, 16, 0.72)' },
             ]}
             onPress={() => setSettleTarget(null)}
           >
@@ -905,7 +1029,7 @@ export default function SettleUpScreen() {
               onPress={(e) => e.stopPropagation()}
               style={{ width: '100%', maxWidth: 420, alignSelf: 'center' }}
             >
-              <GlassSurface variant="card" borderRadius={22} style={styles.receiptModalCard}>
+              <GlassSurface variant="modal" borderRadius={22} style={styles.receiptModalCard}>
                 {settleTarget ? (() => {
                   const fromName =
                     peopleById[settleTarget.fromPersonId]?.name ?? settleTarget.fromPersonId;
@@ -1006,14 +1130,18 @@ export default function SettleUpScreen() {
         animationType="fade"
         onRequestClose={() => setReceiptPreview(null)}
       >
-        <Pressable style={styles.modalBackdrop} onPress={() => setReceiptPreview(null)}>
+        <Pressable
+          style={[
+            styles.modalBackdrop,
+            { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.48)' : 'rgba(2, 6, 16, 0.72)' },
+          ]}
+          onPress={() => setReceiptPreview(null)}
+        >
           <Pressable
-            style={[
-              styles.receiptModalCard,
-              { backgroundColor: palette.card, borderColor: palette.border },
-            ]}
             onPress={(e) => e.stopPropagation()}
+            style={{ width: '100%', maxWidth: 480, alignSelf: 'center' }}
           >
+            <GlassSurface variant="modal" borderRadius={22} style={styles.receiptModalCard}>
             <View style={styles.cardHeader}>
               <Text style={[styles.cardTitle, { color: palette.ink }]} numberOfLines={1}>
                 🧾 {receiptPreview?.title ?? 'Receipt'}
@@ -1088,6 +1216,7 @@ export default function SettleUpScreen() {
                 </View>
               </>
             ) : null}
+            </GlassSurface>
           </Pressable>
         </Pressable>
       </Modal>
@@ -1199,5 +1328,93 @@ const styles = StyleSheet.create({
     height: 360,
     borderRadius: 12,
     backgroundColor: '#1C1917',
+  },
+  heroCard: {
+    padding: 16,
+    gap: 10,
+  },
+  heroTitle: {
+    fontSize: 20,
+    fontWeight: '900',
+    letterSpacing: -0.3,
+  },
+  heroDate: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: -6,
+  },
+  heroSpendRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 6,
+    marginTop: 2,
+  },
+  heroAmount: {
+    fontSize: 28,
+    fontWeight: '900',
+    letterSpacing: -0.5,
+  },
+  heroSpentLbl: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  heroBarTrack: {
+    height: 7,
+    borderRadius: 999,
+    backgroundColor: 'rgba(148,163,184,0.22)',
+    overflow: 'hidden',
+  },
+  heroBudgetMeta: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  heroMembersRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 2,
+  },
+  avatarStack: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  avatarRing: {
+    borderRadius: 999,
+    borderWidth: 2,
+  },
+  heroAddBtn: {
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  heroAddText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  segBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 999,
+    borderWidth: 1,
+    padding: 3,
+    gap: 2,
+  },
+  segBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segBtnActive: {
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+  },
+  segText: {
+    fontSize: 12.5,
   },
 });

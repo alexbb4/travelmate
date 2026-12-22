@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Ellipse, Line, Path, Polygon } from 'react-native-svg';
 
@@ -11,8 +11,12 @@ interface MarkupOverlayProps {
   draftStroke?: MarkupStroke | null;
   selectedPinId?: string | null;
   onSelectPin?: (pinId: string) => void;
+  onEditPin?: (pinId: string) => void;
+  onDeletePin?: (pinId: string) => void;
   selectedTextId?: string | null;
   onSelectText?: (textId: string) => void;
+  onEditText?: (textId: string) => void;
+  onDeleteText?: (textId: string) => void;
 }
 
 function renderStroke(stroke: MarkupStroke, width: number, height: number) {
@@ -97,10 +101,26 @@ export function MarkupOverlay({
   draftStroke,
   selectedPinId,
   onSelectPin,
+  onEditPin,
+  onDeletePin,
   selectedTextId,
   onSelectText,
+  onEditText,
+  onDeleteText,
 }: MarkupOverlayProps) {
+  const lastTapRef = useRef<{ id: string; at: number } | null>(null);
   if (width <= 0 || height <= 0) return null;
+
+  const isDoubleTap = (id: string) => {
+    const now = Date.now();
+    const prev = lastTapRef.current;
+    if (prev && prev.id === id && now - prev.at < 350) {
+      lastTapRef.current = null;
+      return true;
+    }
+    lastTapRef.current = { id, at: now };
+    return false;
+  };
 
   const strokes = draftStroke ? [...doc.strokes, draftStroke] : doc.strokes;
   const texts = doc.texts ?? [];
@@ -140,12 +160,30 @@ export function MarkupOverlay({
           return (
             <Pressable
               key={pin.id}
-              onPress={() => onSelectPin(pin.id)}
+              onPress={() => {
+                if (isDoubleTap(`pin_${pin.id}`) && onEditPin) {
+                  onEditPin(pin.id);
+                  return;
+                }
+                onSelectPin(pin.id);
+              }}
               style={badgeStyle}
             >
               <Text style={[styles.pinText, compact && { fontSize: 10 }]} numberOfLines={1}>
                 📌 {pin.text}
               </Text>
+              {isSelected && onDeletePin ? (
+                <Pressable
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    onDeletePin(pin.id);
+                  }}
+                  hitSlop={8}
+                  style={styles.inlineDeleteBtn}
+                >
+                  <Text style={styles.inlineDeleteText}>×</Text>
+                </Pressable>
+              ) : null}
             </Pressable>
           );
         }
@@ -191,7 +229,13 @@ export function MarkupOverlay({
           return (
             <Pressable
               key={t.id}
-              onPress={() => onSelectText(t.id)}
+              onPress={() => {
+                if (isDoubleTap(`text_${t.id}`) && onEditText) {
+                  onEditText(t.id);
+                  return;
+                }
+                onSelectText(t.id);
+              }}
               style={[
                 styles.letterBox,
                 { left: safeLeft, top: safeTop },
@@ -199,6 +243,18 @@ export function MarkupOverlay({
               ]}
             >
               {label}
+              {isSel && onDeleteText ? (
+                <Pressable
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    onDeleteText(t.id);
+                  }}
+                  hitSlop={8}
+                  style={styles.inlineDeleteBtn}
+                >
+                  <Text style={styles.inlineDeleteText}>×</Text>
+                </Pressable>
+              ) : null}
             </Pressable>
           );
         }
@@ -246,5 +302,29 @@ const styles = StyleSheet.create({
     textShadowColor: 'rgba(0,0,0,0.75)',
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 4,
+  },
+  inlineDeleteBtn: {
+    position: 'absolute',
+    top: -10,
+    right: -10,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#EF4444',
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.35,
+    shadowRadius: 3,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 4,
+  },
+  inlineDeleteText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '900',
+    lineHeight: 15,
   },
 });

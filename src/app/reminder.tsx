@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { BackButton } from '@/components/BackButton';
 import { ConfirmDialog, type ConfirmDialogState } from '@/components/ConfirmDialog';
 import { GlassSurface } from '@/components/GlassSurface';
 import { LiquidBackdrop } from '@/components/LiquidBackdrop';
@@ -275,11 +276,7 @@ export default function ReminderScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: palette.bg }]}>
       <LiquidBackdrop />
       <View style={[styles.topBar, boundStyle, { paddingHorizontal: horizontalPadding }]}>
-        <Pressable onPress={() => router.back()}>
-          <GlassSurface borderRadius={999} style={styles.pillBtn}>
-            <Text style={[styles.pillBtnText, { color: palette.ink }]}>← Back</Text>
-          </GlassSurface>
-        </Pressable>
+        <BackButton onPress={() => router.back()} />
         <Text style={[styles.headerTitle, { color: palette.ink }]}>Reminder</Text>
         <Pressable
           onPress={handleSchedule}

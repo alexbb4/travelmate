@@ -25,8 +25,39 @@ export interface PdfRecapInput {
     caption?: string | null;
     imageUri?: string | null;
     createdAt: string;
+    isFavorite?: boolean;
   }[];
   includePhotos?: boolean;
+}
+
+/**
+ * Picks up to `maxCount` trip highlight snaps for PDF export:
+ * prioritizes favorites (newest first), otherwise selects random snaps with photos.
+ */
+export function selectPdfHighlightSnaps<
+  T extends { imageUri?: string | null; isFavorite?: boolean; createdAt: string },
+>(snaps: T[], maxCount = 3): T[] {
+  const withPhotos = snaps.filter((s) => Boolean(s.imageUri && s.imageUri.trim()));
+  if (withPhotos.length === 0) return [];
+
+  const favorites = withPhotos
+    .filter((s) => s.isFavorite)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  if (favorites.length > 0) {
+    return favorites.slice(0, maxCount);
+  }
+
+  if (withPhotos.length <= maxCount) {
+    return withPhotos;
+  }
+
+  const shuffled = [...withPhotos];
+  for (let i = shuffled.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+  return shuffled.slice(0, maxCount);
 }
 
 /** Generates a self-contained printable HTML document for trip PDF export. */
@@ -111,25 +142,43 @@ export function buildTripRecapHtml(input: PdfRecapInput): string {
           })
           .join('');
 
+  const totalSnaps = input.linkedSnaps.length;
+  const shownSnaps = input.includePhotos
+    ? selectPdfHighlightSnaps(input.linkedSnaps, 3)
+    : input.linkedSnaps.slice(0, 6);
+
+  const snapsHeading =
+    totalSnaps === 0
+      ? 'Trip Highlights (0)'
+      : shownSnaps.length < totalSnaps
+      ? `Trip Highlights (showing ${shownSnaps.length} of ${totalSnaps})`
+      : `Trip Highlights (${shownSnaps.length})`;
+
   const snapRows =
-    input.linkedSnaps.length === 0
+    totalSnaps === 0
       ? '<p class="muted">No Scrapbook snaps linked to this trip yet.</p>'
       : input.includePhotos
-      ? `<div class="snapGrid">${input.linkedSnaps
-          .map(
-            (s) =>
-              `<div class="snapCard">${
-                s.imageUri
-                  ? `<img src="${escapeHtml(s.imageUri)}" alt="${escapeHtml(s.title)}" />`
-                  : ''
-              }<div class="snapBody"><strong>${escapeHtml(s.title)}</strong>${
-                s.locationLabel ? `<div class="muted">📍 ${escapeHtml(s.locationLabel)}</div>` : ''
-              }${
-                s.caption ? `<div class="snapCap">${escapeHtml(s.caption)}</div>` : ''
-              }</div></div>`
-          )
-          .join('')}</div>`
-      : `<ul>${input.linkedSnaps
+      ? shownSnaps.length === 0
+        ? `<p class="muted">${totalSnaps} ${
+            totalSnaps === 1 ? 'memory' : 'memories'
+          } linked (no photos attached).</p>`
+        : `<div class="snapGrid">${shownSnaps
+            .map(
+              (s) =>
+                `<div class="snapCard">${
+                  s.imageUri
+                    ? `<img src="${escapeHtml(s.imageUri)}" alt="${escapeHtml(s.title)}" />`
+                    : ''
+                }<div class="snapBody"><strong>${escapeHtml(s.title)}</strong>${
+                  s.isFavorite ? ' ★' : ''
+                }${
+                  s.locationLabel ? `<div class="muted">📍 ${escapeHtml(s.locationLabel)}</div>` : ''
+                }${
+                  s.caption ? `<div class="snapCap">${escapeHtml(s.caption)}</div>` : ''
+                }</div></div>`
+            )
+            .join('')}</div>`
+      : `<ul>${shownSnaps
           .map(
             (s) =>
               `<li>${escapeHtml(s.title)}${
@@ -173,7 +222,7 @@ export function buildTripRecapHtml(input: PdfRecapInput): string {
     </table>
   </div>
   <div class="card">
-    <h3>Linked Trip Memories (${input.linkedSnaps.length})</h3>
+    <h3>${snapsHeading}</h3>
     ${snapRows}
   </div>
 </body>

@@ -656,22 +656,41 @@ export function TripToolsHub({
         onRequestClose={() => setDocModalOpen(false)}
       >
         <KeyboardAwareContainer>
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.modalCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
+        <View
+          style={[
+            styles.modalBackdrop,
+            { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.48)' : 'rgba(2, 6, 16, 0.72)' },
+          ]}
+        >
+          <GlassSurface variant="modal" borderRadius={22} style={styles.modalCard}>
             <Text style={[styles.modalTitle, { color: palette.ink }]}>🪪 Add Offline Ticket / Doc</Text>
             <TextInput
               value={docTitle}
               onChangeText={setDocTitle}
               placeholder="Title (e.g. Flight 6E-204 / Zostel)"
               placeholderTextColor={palette.muted}
-              style={[styles.modalInput, { backgroundColor: palette.tile, color: palette.ink, borderColor: palette.border }]}
+              style={[
+                styles.modalInput,
+                {
+                  backgroundColor: palette.mode === 'dark' ? '#1E293B' : '#F1F5F9',
+                  color: palette.ink,
+                  borderColor: palette.mode === 'dark' ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.12)',
+                },
+              ]}
             />
             <TextInput
               value={docRef}
               onChangeText={setDocRef}
               placeholder="PNR / Reference # (optional)"
               placeholderTextColor={palette.muted}
-              style={[styles.modalInput, { backgroundColor: palette.tile, color: palette.ink, borderColor: palette.border }]}
+              style={[
+                styles.modalInput,
+                {
+                  backgroundColor: palette.mode === 'dark' ? '#1E293B' : '#F1F5F9',
+                  color: palette.ink,
+                  borderColor: palette.mode === 'dark' ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.12)',
+                },
+              ]}
             />
             <View style={styles.modalBtnRow}>
               <Pressable
@@ -690,7 +709,7 @@ export function TripToolsHub({
             <Pressable onPress={() => setDocModalOpen(false)} style={{ alignSelf: 'center', paddingTop: 4 }}>
               <Text style={{ color: palette.sub, fontWeight: '700', fontSize: 12 }}>Cancel</Text>
             </Pressable>
-          </View>
+          </GlassSurface>
         </View>
         </KeyboardAwareContainer>
       </Modal>

@@ -1,4 +1,4 @@
-import { buildTripRecapHtml, escapeHtml } from '../pdfReport';
+import { buildTripRecapHtml, escapeHtml, selectPdfHighlightSnaps } from '../pdfReport';
 import { summarizeTripByCurrency } from '../settlement';
 
 describe('pdf trip recap builder', () => {
@@ -70,5 +70,37 @@ describe('pdf trip recap builder', () => {
     expect(photoHtml).toContain('class="snapGrid"');
     expect(photoHtml).toContain('file://sunset.jpg');
     expect(photoHtml).toContain('Great view!');
+  });
+
+  test('selects up to 3 favorites first, otherwise caps random photos at 3 and reports exact count', () => {
+    const manySnaps = [
+      { title: 'Snap 1', imageUri: 'file://1.jpg', createdAt: '2026-12-01', isFavorite: false },
+      { title: 'Fav Old', imageUri: 'file://2.jpg', createdAt: '2026-12-02', isFavorite: true },
+      { title: 'Snap 3', imageUri: 'file://3.jpg', createdAt: '2026-12-03', isFavorite: false },
+      { title: 'Fav New', imageUri: 'file://4.jpg', createdAt: '2026-12-04', isFavorite: true },
+      { title: 'Fav No Photo', imageUri: null, createdAt: '2026-12-05', isFavorite: true },
+    ];
+    const pickedFavs = selectPdfHighlightSnaps(manySnaps, 3);
+    expect(pickedFavs.map((s) => s.title)).toEqual(['Fav New', 'Fav Old']);
+
+    const nonFavs = [
+      { title: 'A', imageUri: 'file://a.jpg', createdAt: '2026-12-01', isFavorite: false },
+      { title: 'B', imageUri: 'file://b.jpg', createdAt: '2026-12-02', isFavorite: false },
+      { title: 'C', imageUri: 'file://c.jpg', createdAt: '2026-12-03', isFavorite: false },
+      { title: 'D', imageUri: 'file://d.jpg', createdAt: '2026-12-04', isFavorite: false },
+    ];
+    const pickedRandom = selectPdfHighlightSnaps(nonFavs, 3);
+    expect(pickedRandom).toHaveLength(3);
+
+    const html = buildTripRecapHtml({
+      tripTitle: 'Goa',
+      summaries: [],
+      expenses: [],
+      settlements: [],
+      peopleById: {},
+      linkedSnaps: manySnaps,
+      includePhotos: true,
+    });
+    expect(html).toContain('Trip Highlights (showing 2 of 5)');
   });
 });

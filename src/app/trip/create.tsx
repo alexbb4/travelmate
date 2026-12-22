@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { BackButton } from '@/components/BackButton';
 import { ConfirmDialog, type ConfirmDialogState } from '@/components/ConfirmDialog';
 import { GlassSurface } from '@/components/GlassSurface';
 import { KeyboardAwareContainer } from '@/components/KeyboardAwareContainer';
@@ -250,11 +251,7 @@ export default function CreateOrEditTripScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: palette.bg }]}>
       <LiquidBackdrop />
       <View style={[styles.topBar, boundStyle, { paddingHorizontal: horizontalPadding }]}>
-        <Pressable onPress={() => router.back()}>
-          <GlassSurface borderRadius={999} style={styles.pillBtn}>
-            <Text style={[styles.pillBtnText, { color: palette.ink }]}>← Back</Text>
-          </GlassSurface>
-        </Pressable>
+        <BackButton fallbackHref="/(tabs)/trips" onPress={() => router.back()} />
         <Text style={[styles.headerTitle, { color: palette.ink }]}>
           {isEditing ? 'Edit Trip' : 'New Trip'}
         </Text>
@@ -686,16 +683,17 @@ export default function CreateOrEditTripScreen() {
         onRequestClose={() => setCurrencyModalOpen(false)}
       >
         <Pressable
-          style={styles.modalBackdrop}
+          style={[
+            styles.modalBackdrop,
+            { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.48)' : 'rgba(2, 6, 16, 0.72)' },
+          ]}
           onPress={() => setCurrencyModalOpen(false)}
         >
           <Pressable
-            style={[
-              styles.modalCard,
-              { backgroundColor: palette.card, borderColor: palette.border },
-            ]}
             onPress={(e) => e.stopPropagation()}
+            style={{ width: '100%', maxWidth: 460, alignSelf: 'center' }}
           >
+            <GlassSurface variant="modal" borderRadius={22} style={styles.modalCard}>
             <Text style={[styles.modalTitle, { color: palette.ink }]}>
               Select Currency
             </Text>
@@ -721,6 +719,7 @@ export default function CreateOrEditTripScreen() {
                 </Pressable>
               ))}
             </ScrollView>
+            </GlassSurface>
           </Pressable>
         </Pressable>
       </Modal>
@@ -733,14 +732,18 @@ export default function CreateOrEditTripScreen() {
         onRequestClose={() => setAddPersonOpen(false)}
       >
         <KeyboardAwareContainer>
-        <Pressable style={styles.modalBackdrop} onPress={() => setAddPersonOpen(false)}>
+        <Pressable
+          style={[
+            styles.modalBackdrop,
+            { backgroundColor: palette.mode === 'light' ? 'rgba(15, 23, 42, 0.48)' : 'rgba(2, 6, 16, 0.72)' },
+          ]}
+          onPress={() => setAddPersonOpen(false)}
+        >
           <Pressable
-            style={[
-              styles.modalCard,
-              { backgroundColor: palette.card, borderColor: palette.border },
-            ]}
             onPress={(e) => e.stopPropagation()}
+            style={{ width: '100%', maxWidth: 460, alignSelf: 'center' }}
           >
+            <GlassSurface variant="modal" borderRadius={22} style={styles.modalCard}>
             <Text style={[styles.modalTitle, { color: palette.ink }]}>
               Quick Add Person
             </Text>
@@ -807,6 +810,7 @@ export default function CreateOrEditTripScreen() {
                 </Text>
               </Pressable>
             </View>
+            </GlassSurface>
           </Pressable>
         </Pressable>
         </KeyboardAwareContainer>
