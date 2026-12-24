@@ -77,6 +77,55 @@ describe('backup serialization & validation', () => {
     expect(parsed.scrapbookEntries[0].mediaJson).toContain('TWO');
   });
 
+  test('preserves deduped mediaJson (empty imageUri) and trip details on restore', () => {
+    const raw = serializeBackupPayload({
+      exportedAt: '2026-12-22T00:00:00.000Z',
+      appSettings: {
+        themeMode: 'light',
+        defaultCurrency: 'INR',
+        ownerPersonId: 'self',
+        scrapbookViewMode: 'masonry',
+        onboardingCompleted: true,
+      },
+      people: [],
+      trips: [],
+      tripMembers: [],
+      expenses: [],
+      expenseSplits: [],
+      settlements: [],
+      scrapbookEntries: [
+        {
+          id: 'sc_dedup',
+          tripId: null,
+          imageUri: '',
+          title: 'Everyday Walk',
+          caption: null,
+          locationLabel: null,
+          markupsJson: '{"strokes":[],"pins":[]}',
+          mediaJson:
+            '[{"id":"m1","uri":"data:image/jpeg;base64,ONE","markups":{"strokes":[],"pins":[]}}]',
+          createdAt: '2026-12-22T00:00:00.000Z',
+        },
+      ],
+      reminders: [],
+      tripPackingItems: [
+        { id: 'pk1', tripId: 't1', label: 'Charger', isPacked: true, createdAt: '2026-12-22T00:00:00.000Z' },
+      ],
+      tripItineraryItems: [
+        { id: 'it1', tripId: 't1', dayNumber: 1, timeLabel: '09:00', title: 'Beach', note: null, isDone: false, createdAt: '2026-12-22T00:00:00.000Z' },
+      ],
+      tripDocs: [
+        { id: 'doc1', tripId: 't1', title: 'Flight', docType: 'ticket', referenceCode: 'PNR123', fileUri: 'file://t.pdf', createdAt: '2026-12-22T00:00:00.000Z' },
+      ],
+    });
+    const parsed = parseBackupPayload(raw);
+    expect(parsed.scrapbookEntries[0].imageUri).toBe('');
+    expect(parsed.scrapbookEntries[0].mediaJson).toContain('ONE');
+    expect(parsed.tripPackingItems?.[0].label).toBe('Charger');
+    expect(parsed.tripItineraryItems?.[0].title).toBe('Beach');
+    expect(parsed.tripDocs?.[0].referenceCode).toBe('PNR123');
+  });
+
   test('rejects invalid JSON or unrecognized backup files', () => {
     expect(() => parseBackupPayload('{bad json')).toThrow('not valid JSON');
     expect(() => parseBackupPayload('{"version":2}')).toThrow('Unsupported');

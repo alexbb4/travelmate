@@ -7,6 +7,7 @@ import { ActivityIndicator, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { AppLockGate } from '@/components/AppLockGate';
 import { AppThemeProvider, useAppTheme } from '@/theme/ThemeProvider';
 
 SplashScreen.preventAutoHideAsync();
@@ -78,6 +79,7 @@ function RootNavigator() {
         <Stack.Screen name="scrapbook/view/[id]" />
         <Stack.Screen name="scrapbook/postcard" />
         <Stack.Screen name="reminder" />
+        <Stack.Screen name="share" />
       </Stack>
     </>
   );
@@ -88,7 +90,9 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
         <AppThemeProvider>
-          <RootNavigator />
+          <AppLockGate>
+            <RootNavigator />
+          </AppLockGate>
         </AppThemeProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

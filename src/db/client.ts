@@ -176,6 +176,24 @@ async function migrateAndSeed(db: SQLite.SQLiteDatabase): Promise<void> {
     }
     await db.execAsync('PRAGMA user_version = 11;');
   }
+
+  if (currentVersion < 12) {
+    const setCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(app_settings);');
+    if (!setCols.some((c) => c.name === 'app_lock_enabled')) {
+      await db.execAsync(
+        `ALTER TABLE app_settings ADD COLUMN app_lock_enabled INTEGER NOT NULL DEFAULT 0;`
+      );
+    }
+    await db.execAsync('PRAGMA user_version = 12;');
+  }
+
+  if (currentVersion < 13) {
+    const setCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(app_settings);');
+    if (!setCols.some((c) => c.name === 'last_backup_at')) {
+      await db.execAsync(`ALTER TABLE app_settings ADD COLUMN last_backup_at TEXT;`);
+    }
+    await db.execAsync('PRAGMA user_version = 13;');
+  }
 }
 
 export async function getDb(): Promise<SQLite.SQLiteDatabase> {

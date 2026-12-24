@@ -8,6 +8,8 @@ export interface BackupAppSettings {
   scrapbookViewMode: 'masonry' | 'timeline' | 'grid' | 'map';
   onboardingCompleted: boolean;
   autoSaveGallery?: boolean;
+  appLockEnabled?: boolean;
+  lastBackupAt?: string | null;
 }
 
 export interface BackupPerson {
@@ -233,5 +235,12 @@ export function parseBackupPayload(rawJson: string): BackupPayload {
     settlements: obj.settlements as BackupSettlement[],
     scrapbookEntries: obj.scrapbookEntries as BackupScrapbookEntry[],
     reminders: obj.reminders as BackupReminder[],
+    tripPackingItems: Array.isArray(obj.tripPackingItems)
+      ? (obj.tripPackingItems as BackupPackingItem[])
+      : undefined,
+    tripItineraryItems: Array.isArray(obj.tripItineraryItems)
+      ? (obj.tripItineraryItems as BackupItineraryItem[])
+      : undefined,
+    tripDocs: Array.isArray(obj.tripDocs) ? (obj.tripDocs as BackupTripDoc[]) : undefined,
   };
 }

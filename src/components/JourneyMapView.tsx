@@ -16,7 +16,7 @@ import {
 import DateTimePicker, {
   DateTimePickerAndroid,
 } from '@react-native-community/datetimepicker';
-import { File } from 'expo-file-system';
+import { File, Paths } from 'expo-file-system';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, Line, Path, Pattern, Rect } from 'react-native-svg';
 import { WebView } from 'react-native-webview';
@@ -96,20 +96,12 @@ function getFirstSnapPhotoUri(entry: ScrapbookEntry): string {
   return media[0]?.uri || entry.imageUri || '';
 }
 
-function guessImageMime(uri: string): string {
-  const clean = uri.split('?')[0].toLowerCase();
-  if (clean.endsWith('.png')) return 'image/png';
-  if (clean.endsWith('.webp')) return 'image/webp';
-  return 'image/jpeg';
-}
-
 function buildLeafletHtml(
   stops: MapStop<ScrapbookEntry>[],
   activeIdx: number,
   isDark: boolean,
   initialView: { lat: number; lon: number; zoom: number } | null,
-  cachedTileBaseUri: string | null,
-  pinPhotoById: Record<string, string>
+  cachedTileBaseUri: string | null
 ): string {
   const osmTileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
   const esriTileUrl =
@@ -123,7 +115,7 @@ function buildLeafletHtml(
     title: s.entry.title.slice(0, 18),
     time: s.adaptiveTimeLabel,
     emoji: getVibeEmoji(s.entry.vibeTag),
-    imageUri: pinPhotoById[s.entry.id] || getFirstSnapPhotoUri(s.entry),
+    imageUri: getFirstSnapPhotoUri(s.entry),
     gap: s.gapFromPrevLabel,
   }));
 
@@ -273,14 +265,30 @@ function buildLeafletHtml(
             }
           });
 
+          var occupiedPts = clusters.map(function(cl) {
+            return { x: cl.x, y: cl.y, rx: cl.items.length > 1 ? 68 : 62, ry: cl.items.length > 1 ? 30 : 52 };
+          });
+
           stops.forEach(function(s, i) {
             if (i > 0 && s.gap) {
               var prev = stops[i - 1];
               var p1 = map.latLngToContainerPoint([prev.lat, prev.lon]);
               var p2 = map.latLngToContainerPoint([s.lat, s.lon]);
-              if (Math.hypot(p2.x - p1.x, p2.y - p1.y) > 78) {
+              if (Math.hypot(p2.x - p1.x, p2.y - p1.y) > 120) {
+                var midX = (p1.x + p2.x) / 2;
+                var midY = (p1.y + p2.y) / 2;
+                var collides = false;
+                for (var o = 0; o < occupiedPts.length; o++) {
+                  var box = occupiedPts[o];
+                  if (Math.abs(midX - box.x) < box.rx + 26 && Math.abs(midY - box.y) < box.ry + 10) {
+                    collides = true;
+                    break;
+                  }
+                }
+                if (collides) return;
                 var midLat = (prev.lat + s.lat) / 2;
                 var midLon = (prev.lon + s.lon) / 2;
+                occupiedPts.push({ x: midX, y: midY, rx: 40, ry: 14 });
                 L.marker([midLat, midLon], {
                   interactive: false,
                   icon: L.divIcon({
@@ -751,46 +759,8 @@ export function JourneyMapView({
   }, [tileModalOpen, tileEstimate.tiles]);
 
   const cachedTileBaseUri = useMemo(() => getMapTilesBaseUri(), []);
-  const pinPhotoCacheRef = useRef<Map<string, string>>(new Map());
-  const [pinPhotoById, setPinPhotoById] = useState<Record<string, string>>({});
   const [failedPinUris, setFailedPinUris] = useState<Record<string, boolean>>({});
-
-  useEffect(() => {
-    let cancelled = false;
-    const resolveAll = async () => {
-      const next: Record<string, string> = {};
-      for (const stop of summary.stops) {
-        const uri = getFirstSnapPhotoUri(stop.entry);
-        if (!uri) continue;
-        if (Platform.OS === 'web' || uri.startsWith('http') || uri.startsWith('data:')) {
-          next[stop.entry.id] = uri;
-          continue;
-        }
-        const cached = pinPhotoCacheRef.current.get(uri);
-        if (cached) {
-          next[stop.entry.id] = cached;
-          continue;
-        }
-        try {
-          const b64 = await new File(uri).base64();
-          if (b64) {
-            const dataUri = `data:${guessImageMime(uri)};base64,${b64}`;
-            pinPhotoCacheRef.current.set(uri, dataUri);
-            next[stop.entry.id] = dataUri;
-          }
-        } catch {
-          // Leave unresolved so emoji fallback shows cleanly if the file is unreadable.
-        }
-      }
-      if (!cancelled) {
-        setPinPhotoById(next);
-      }
-    };
-    void resolveAll();
-    return () => {
-      cancelled = true;
-    };
-  }, [summary.stops]);
+  const [nativeMapFileUri, setNativeMapFileUri] = useState<string | null>(null);
 
   const leafletHtml = useMemo(
     () =>
@@ -799,12 +769,36 @@ export function JourneyMapView({
         safeActiveIdx,
         isDark,
         savedMapViewState.filterKey === filterKey ? savedMapViewState.viewport : null,
-        cachedTileBaseUri,
-        pinPhotoById
+        cachedTileBaseUri
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [summary.stops, isDark, cachedTileBaseUri, pinPhotoById]
+    [summary.stops, isDark, cachedTileBaseUri]
   );
+
+  // Write the compact Leaflet HTML (< 20 KB) to cache on native so WebView loads
+  // local file:// snap photos directly with zero base64 memory bloat.
+  useEffect(() => {
+    if (Platform.OS === 'web' || summary.stops.length === 0) {
+      setNativeMapFileUri(null);
+      return;
+    }
+    let cancelled = false;
+    try {
+      const htmlFile = new File(Paths.cache, 'journey-map.html');
+      htmlFile.create({ intermediates: true, overwrite: true });
+      htmlFile.write(leafletHtml);
+      if (!cancelled) {
+        setNativeMapFileUri(`${htmlFile.uri}?v=${Date.now()}`);
+      }
+    } catch {
+      if (!cancelled) {
+        setOfflineMode(true);
+      }
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [leafletHtml, summary.stops.length]);
 
   useEffect(() => {
     if (summary.stops.length === 0 || safeActiveIdx < 0) return;
@@ -1148,15 +1142,26 @@ export function JourneyMapView({
             style: { width: '100%', height: '100%', border: 'none' },
             title: 'Travelmate Journey Map',
           })
+        ) : !offlineMode && !nativeMapFileUri ? (
+          <View style={styles.centerState}>
+            <ActivityIndicator size="large" color={palette.accent} />
+            <Text style={[styles.stateText, { color: palette.sub }]}>Loading map...</Text>
+          </View>
         ) : !offlineMode ? (
           <WebView
             ref={webViewRef}
-            source={{ html: leafletHtml, baseUrl: 'https://travelmate.app' }}
+            source={{ uri: nativeMapFileUri! }}
             style={styles.webview}
             originWhitelist={['*']}
             javaScriptEnabled
             domStorageEnabled
+            allowFileAccess
+            allowFileAccessFromFileURLs
+            allowUniversalAccessFromFileURLs
+            allowingReadAccessToURL={Paths.document.uri}
+            mixedContentMode="always"
             onError={() => setOfflineMode(true)}
+            onRenderProcessGone={() => setOfflineMode(true)}
             onMessage={(e) => {
               try {
                 const msg = JSON.parse(e.nativeEvent.data);

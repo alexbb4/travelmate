@@ -233,9 +233,12 @@ export function MasonryTimelineView({
                   },
                 ]}
               >
-                <Text style={styles.tagBadgeText} numberOfLines={1}>
-                  {trip ? `${trip.emoji} ${trip.title} ▾` : 'Everyday ▾'}
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, flexShrink: 1 }}>
+                  <Text style={[styles.tagBadgeText, { flexShrink: 1 }]} numberOfLines={1}>
+                    {trip ? `${trip.emoji} ${trip.title}` : 'Everyday'}
+                  </Text>
+                  <Text style={styles.tagBadgeText}>▾</Text>
+                </View>
               </Pressable>
               <Pressable
                 onPress={(e) => {
@@ -873,11 +876,11 @@ const styles = StyleSheet.create({
   tagBadge: {
     flexShrink: 1,
     backgroundColor: 'rgba(0,0,0,0.65)',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
     borderRadius: RADII.pill,
   },
-  tagBadgeText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800' },
+  tagBadgeText: { color: '#FFFFFF', fontSize: 9.5, fontWeight: '800' },
   stackPill: {
     backgroundColor: 'rgba(0,0,0,0.75)',
     paddingHorizontal: 7,

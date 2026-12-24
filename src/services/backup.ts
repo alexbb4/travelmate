@@ -1,5 +1,5 @@
 import * as DocumentPicker from 'expo-document-picker';
-import { Directory, File, Paths } from 'expo-file-system';
+import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
 
@@ -57,7 +57,63 @@ export function listSavedLocalBackups(): SavedLocalBackup[] {
   }
 }
 
-/** Exports all Travelmate data, multi-photo albums, receipts, and voice clips as a JSON backup. */
+const COPY_CHUNK_BYTES = 512 * 1024;
+
+function encodeUtf8(str: string): Uint8Array {
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(str);
+  }
+  const utf8 = unescape(encodeURIComponent(str));
+  const out = new Uint8Array(utf8.length);
+  for (let i = 0; i < utf8.length; i += 1) {
+    out[i] = utf8.charCodeAt(i);
+  }
+  return out;
+}
+
+async function copyFileInChunks(source: File, target: File): Promise<void> {
+  const srcHandle = source.open(FileMode.ReadOnly);
+  const dstHandle = target.open(FileMode.WriteOnly);
+  try {
+    while (true) {
+      const chunk = await srcHandle.readBytes(COPY_CHUNK_BYTES);
+      if (!chunk || chunk.byteLength === 0) break;
+      await dstHandle.writeBytes(chunk);
+    }
+  } finally {
+    srcHandle.close();
+    dstHandle.close();
+  }
+}
+
+async function buildPortableScrapbookEntry(
+  entry: Awaited<ReturnType<typeof exportAllDatabaseRecords>>['scrapbookEntries'][number]
+) {
+  const photos = parseScrapbookMediaList(entry);
+  const portablePhotos = [];
+  for (const p of photos) {
+    portablePhotos.push({
+      ...p,
+      uri: await toPortableImageUri(p.uri),
+    });
+  }
+  const packed = serializeScrapbookMediaList(portablePhotos);
+  // Avoid duplicating photo #1's base64 string in both imageUri and mediaJson.
+  const dedupedImageUri = packed.mediaJson ? '' : packed.imageUri;
+  return {
+    ...entry,
+    imageUri: dedupedImageUri,
+    markupsJson: packed.markupsJson,
+    mediaJson: packed.mediaJson,
+    audioUri: entry.audioUri ? await toPortableImageUri(entry.audioUri) : null,
+  };
+}
+
+/**
+ * Exports 100% of Travelmate data (trips, snaps with all photos & voice clips,
+ * bills & receipts, people, reminders, packing, itinerary, docs, everyday details).
+ * Uses sequential streaming FileHandle writes on native to keep peak RAM near ~1 photo.
+ */
 export async function exportBackupFile(options?: {
   mode?: 'folder' | 'share';
 }): Promise<{
@@ -67,46 +123,54 @@ export async function exportBackupFile(options?: {
   locationLabel?: string;
 }> {
   const data = await exportAllDatabaseRecords();
-
-  const portableScrapbook = await Promise.all(
-    data.scrapbookEntries.map(async (entry) => {
-      const photos = parseScrapbookMediaList(entry);
-      const portablePhotos = await Promise.all(
-        photos.map(async (p) => ({
-          ...p,
-          uri: await toPortableImageUri(p.uri),
-        }))
-      );
-      const packed = serializeScrapbookMediaList(portablePhotos);
-      return {
-        ...entry,
-        imageUri: packed.imageUri,
-        markupsJson: packed.markupsJson,
-        mediaJson: packed.mediaJson,
-        audioUri: entry.audioUri ? await toPortableImageUri(entry.audioUri) : null,
-      };
-    })
-  );
-
-  const portableExpenses = await Promise.all(
-    data.expenses.map(async (exp) => ({
-      ...exp,
-      receiptUri: exp.receiptUri ? await toPortableImageUri(exp.receiptUri) : null,
-    }))
-  );
-
-  const json = serializeBackupPayload({
-    ...data,
-    scrapbookEntries: portableScrapbook,
-    expenses: portableExpenses,
-  });
-
-  const dateTag = new Date().toISOString().slice(0, 10);
+  const exportedAt = new Date().toISOString();
+  const dateTag = exportedAt.slice(0, 10);
   const filename = `travelmate-backup-${dateTag}.json`;
   const summary = `${data.trips.length} trips • ${data.expenses.length} bills • ${data.scrapbookEntries.length} snaps`;
 
+  const writeHeader = () => {
+    const parts = [
+      `{"version":1,"appName":"Travelmate","exportedAt":${JSON.stringify(exportedAt)}`,
+      `,"appSettings":${JSON.stringify(data.appSettings)}`,
+      `,"people":${JSON.stringify(data.people)}`,
+      `,"trips":${JSON.stringify(data.trips)}`,
+      `,"tripMembers":${JSON.stringify(data.tripMembers)}`,
+      `,"expenseSplits":${JSON.stringify(data.expenseSplits)}`,
+      `,"settlements":${JSON.stringify(data.settlements)}`,
+      `,"reminders":${JSON.stringify(data.reminders)}`,
+    ];
+    if (data.tripPackingItems) {
+      parts.push(`,"tripPackingItems":${JSON.stringify(data.tripPackingItems)}`);
+    }
+    if (data.tripItineraryItems) {
+      parts.push(`,"tripItineraryItems":${JSON.stringify(data.tripItineraryItems)}`);
+    }
+    if (data.tripDocs) {
+      parts.push(`,"tripDocs":${JSON.stringify(data.tripDocs)}`);
+    }
+    return parts.join('');
+  };
+
   if (Platform.OS === 'web' && typeof document !== 'undefined') {
-    const blob = new Blob([json], { type: 'application/json' });
+    const blobParts: string[] = [writeHeader(), ',"scrapbookEntries":['];
+    for (let i = 0; i < data.scrapbookEntries.length; i += 1) {
+      if (i > 0) blobParts.push(',');
+      const portable = await buildPortableScrapbookEntry(data.scrapbookEntries[i]);
+      blobParts.push(JSON.stringify(portable));
+    }
+    blobParts.push('],"expenses":[');
+    for (let i = 0; i < data.expenses.length; i += 1) {
+      if (i > 0) blobParts.push(',');
+      const exp = data.expenses[i];
+      const portableExp = {
+        ...exp,
+        receiptUri: exp.receiptUri ? await toPortableImageUri(exp.receiptUri) : null,
+      };
+      blobParts.push(JSON.stringify(portableExp));
+    }
+    blobParts.push(']}');
+
+    const blob = new Blob(blobParts, { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -118,12 +182,34 @@ export async function exportBackupFile(options?: {
     return { filename, summary, locationLabel: 'Downloads folder' };
   }
 
-  // Always keep a persistent in-app copy for one-tap restore.
+  // Always stream to a persistent in-app copy for low RAM & one-tap restore.
   const localDir = getLocalBackupsDir();
   localDir.create({ intermediates: true, idempotent: true });
   const localFile = new File(localDir, filename);
   localFile.create({ intermediates: true, overwrite: true });
-  await localFile.write(json);
+
+  const handle = localFile.open(FileMode.WriteOnly);
+  try {
+    await handle.writeBytes(encodeUtf8(`${writeHeader()},"scrapbookEntries":[`));
+    for (let i = 0; i < data.scrapbookEntries.length; i += 1) {
+      const prefix = i > 0 ? ',' : '';
+      const portable = await buildPortableScrapbookEntry(data.scrapbookEntries[i]);
+      await handle.writeBytes(encodeUtf8(`${prefix}${JSON.stringify(portable)}`));
+    }
+    await handle.writeBytes(encodeUtf8('],"expenses":['));
+    for (let i = 0; i < data.expenses.length; i += 1) {
+      const prefix = i > 0 ? ',' : '';
+      const exp = data.expenses[i];
+      const portableExp = {
+        ...exp,
+        receiptUri: exp.receiptUri ? await toPortableImageUri(exp.receiptUri) : null,
+      };
+      await handle.writeBytes(encodeUtf8(`${prefix}${JSON.stringify(portableExp)}`));
+    }
+    await handle.writeBytes(encodeUtf8(']}'));
+  } finally {
+    handle.close();
+  }
 
   const mode = options?.mode ?? 'share';
 
@@ -131,7 +217,7 @@ export async function exportBackupFile(options?: {
     try {
       const pickedDir = await Directory.pickDirectoryAsync();
       const target = pickedDir.createFile(filename, 'application/json');
-      await target.write(json);
+      await copyFileInChunks(localFile, target);
       return {
         filename,
         summary,
@@ -172,36 +258,37 @@ async function restoreBackupFromText(rawText: string): Promise<string> {
 
   const payload = parseBackupPayload(rawText);
 
-  const restoredScrapbook = await Promise.all(
-    payload.scrapbookEntries.map(async (sc) => {
-      const photos = parseScrapbookMediaList(sc);
-      const restoredPhotos = await Promise.all(
-        photos.map(async (p) => ({
-          ...p,
-          uri: await restorePortableImageUri(p.uri, 'scrapbook'),
-        }))
-      );
-      const packed = serializeScrapbookMediaList(restoredPhotos);
-      return {
-        ...sc,
-        imageUri: packed.imageUri,
-        markupsJson: packed.markupsJson,
-        mediaJson: packed.mediaJson,
-        audioUri: sc.audioUri
-          ? await restorePortableImageUri(sc.audioUri, 'voice')
-          : null,
-      };
-    })
-  );
+  const restoredScrapbook = [];
+  for (const sc of payload.scrapbookEntries) {
+    const photos = parseScrapbookMediaList(sc);
+    const restoredPhotos = [];
+    for (const p of photos) {
+      restoredPhotos.push({
+        ...p,
+        uri: await restorePortableImageUri(p.uri, 'scrapbook'),
+      });
+    }
+    const packed = serializeScrapbookMediaList(restoredPhotos);
+    restoredScrapbook.push({
+      ...sc,
+      imageUri: packed.imageUri,
+      markupsJson: packed.markupsJson,
+      mediaJson: packed.mediaJson,
+      audioUri: sc.audioUri
+        ? await restorePortableImageUri(sc.audioUri, 'voice')
+        : null,
+    });
+  }
 
-  const restoredExpenses = await Promise.all(
-    payload.expenses.map(async (exp) => ({
+  const restoredExpenses = [];
+  for (const exp of payload.expenses) {
+    restoredExpenses.push({
       ...exp,
       receiptUri: exp.receiptUri
         ? await restorePortableImageUri(exp.receiptUri, 'receipts')
         : null,
-    }))
-  );
+    });
+  }
 
   await restoreAllDatabaseRecords({
     ...payload,

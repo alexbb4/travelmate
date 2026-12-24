@@ -22,12 +22,15 @@ import {
   listScrapbookEntriesPage,
   listTripsPage,
   listTripExpenses,
+  listTripItineraryItems,
+  listTripPackingItems,
   listTripSettlements,
   type ScrapbookEntry,
   type Trip,
 } from '@/db/repository';
 import { formatMinorAmount } from '@/domain/currency';
 import { summarizeTripByCurrency, type CurrencySummary, type ExpenseRecord } from '@/domain/settlement';
+import { buildTripCountdownBanner, type TripCountdownBanner } from '@/domain/tripCountdown';
 import { computeBudgetStatus } from '@/domain/tripInsights';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { useResponsive } from '@/theme/responsive';
@@ -60,6 +63,8 @@ export default function TripsScreen() {
   const [snapPickerTrip, setSnapPickerTrip] = useState<Trip | null>(null);
   const [membersModalTrip, setMembersModalTrip] = useState<Trip | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [countdownBanner, setCountdownBanner] = useState<TripCountdownBanner | null>(null);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
 
   const TRIP_PAGE_SIZE = 20;
 
@@ -101,6 +106,26 @@ export default function TripsScreen() {
     const enriched = await enrichTrips(pageRes.items, countByTrip);
     setItems(enriched);
     setLoadingTrips(false);
+
+    try {
+      const packingByTrip: Record<string, { isPacked: boolean }[]> = {};
+      const itineraryByTrip: Record<
+        string,
+        { dayNumber: number; timeLabel: string; title: string; isDone: boolean }[]
+      > = {};
+      for (const t of pageRes.items) {
+        if (!t.startDate) continue;
+        const [pk, it] = await Promise.all([
+          listTripPackingItems(t.id),
+          listTripItineraryItems(t.id),
+        ]);
+        packingByTrip[t.id] = pk;
+        itineraryByTrip[t.id] = it;
+      }
+      setCountdownBanner(buildTripCountdownBanner(pageRes.items, packingByTrip, itineraryByTrip));
+    } catch {
+      setCountdownBanner(null);
+    }
   }, [enrichTrips]);
 
   const handleLoadMoreTrips = async () => {
@@ -215,6 +240,102 @@ export default function TripsScreen() {
         ]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
       >
+        {countdownBanner && !bannerDismissed ? (
+          <GlassSurface
+            variant="card"
+            borderRadius={20}
+            style={{
+              width: '100%',
+              padding: 14,
+              gap: 8,
+              marginBottom: 6,
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <View
+                style={{
+                  backgroundColor: palette.accentSoft,
+                  paddingHorizontal: 9,
+                  paddingVertical: 4,
+                  borderRadius: 999,
+                }}
+              >
+                <Text style={{ fontSize: 10.5, fontWeight: '800', color: palette.accent, letterSpacing: 0.4 }}>
+                  {countdownBanner.badgeText}
+                </Text>
+              </View>
+              <Pressable onPress={() => setBannerDismissed(true)} hitSlop={8}>
+                <Text style={{ fontSize: 16, fontWeight: '700', color: palette.muted }}>×</Text>
+              </Pressable>
+            </View>
+            <Text style={{ fontSize: 18, fontWeight: '800', color: palette.ink }}>
+              {countdownBanner.emoji} {countdownBanner.title}
+            </Text>
+            <Text style={{ fontSize: 12.5, fontWeight: '600', color: palette.sub }} numberOfLines={2}>
+              {countdownBanner.subtitleText}
+            </Text>
+            {countdownBanner.totalPacking > 0 ? (
+              <View
+                style={{
+                  height: 6,
+                  borderRadius: 3,
+                  backgroundColor: palette.tile,
+                  overflow: 'hidden',
+                }}
+              >
+                <View
+                  style={{
+                    height: 6,
+                    borderRadius: 3,
+                    backgroundColor: palette.accent,
+                    width: `${Math.round(
+                      (countdownBanner.packedCount / Math.max(1, countdownBanner.totalPacking)) * 100
+                    )}%`,
+                  }}
+                />
+              </View>
+            ) : null}
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 2 }}>
+              <Pressable
+                onPress={() =>
+                  router.push({
+                    pathname: '/trip/[id]/settle',
+                    params: { id: countdownBanner.tripId, tab: 'tools' },
+                  })
+                }
+                style={{
+                  paddingHorizontal: 12,
+                  paddingVertical: 7,
+                  borderRadius: 12,
+                  backgroundColor: palette.accentSoft,
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '800', color: palette.accent }}>
+                  Open Checklist
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() =>
+                  router.push({
+                    pathname: '/trip/[id]/settle',
+                    params: { id: countdownBanner.tripId },
+                  })
+                }
+                style={{
+                  paddingHorizontal: 12,
+                  paddingVertical: 7,
+                  borderRadius: 12,
+                  backgroundColor: palette.tile,
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '800', color: palette.ink }}>
+                  View Plan
+                </Text>
+              </Pressable>
+            </View>
+          </GlassSurface>
+        ) : null}
+
         {loadingTrips && items.length === 0 ? (
           <FeedSkeletonLoader count={3} />
         ) : items.length === 0 ? (

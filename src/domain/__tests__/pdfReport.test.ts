@@ -102,5 +102,24 @@ describe('pdf trip recap builder', () => {
       includePhotos: true,
     });
     expect(html).toContain('Trip Highlights (showing 2 of 5)');
+
+    const preselectedHtml = buildTripRecapHtml({
+      tripTitle: 'Goa',
+      summaries: [],
+      expenses: [],
+      settlements: [],
+      peopleById: {},
+      linkedSnaps: nonFavs,
+      highlightSnaps: [
+        {
+          title: 'Embedded One',
+          imageUri: 'data:image/jpeg;base64,ABC123',
+          createdAt: '2026-12-01',
+        },
+      ],
+      includePhotos: true,
+    });
+    expect(preselectedHtml).toContain('Trip Highlights (showing 1 of 4)');
+    expect(preselectedHtml).toContain('data:image/jpeg;base64,ABC123');
   });
 });

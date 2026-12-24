@@ -143,6 +143,57 @@ export function distributeMasonryColumns<T extends TimelineEntryLike>(
   return columns;
 }
 
+export interface OnThisDayResult<T extends TimelineEntryLike> {
+  label: string;
+  entries: T[];
+}
+
+/**
+ * Finds throwback memories matching today's month & day in earlier years.
+ * If none exist yet, falls back to same day-of-month in earlier months.
+ */
+export function findOnThisDayEntries<T extends TimelineEntryLike>(
+  entries: T[],
+  now: Date = new Date(),
+  maxItems = 6
+): OnThisDayResult<T> | null {
+  const curYear = now.getFullYear();
+  const curMonth = now.getMonth();
+  const curDay = now.getDate();
+
+  const exactYearMatches = entries.filter((e) => {
+    const d = new Date(e.createdAt);
+    if (Number.isNaN(d.getTime())) return false;
+    return d.getFullYear() < curYear && d.getMonth() === curMonth && d.getDate() === curDay;
+  });
+
+  if (exactYearMatches.length > 0) {
+    const newestYear = Math.max(...exactYearMatches.map((e) => new Date(e.createdAt).getFullYear()));
+    const yearsAgo = Math.max(1, curYear - newestYear);
+    return {
+      label: yearsAgo === 1 ? 'On This Day • 1 Year Ago' : `On This Day • ${yearsAgo} Years Ago`,
+      entries: exactYearMatches.slice(0, maxItems),
+    };
+  }
+
+  const monthMatches = entries.filter((e) => {
+    const d = new Date(e.createdAt);
+    if (Number.isNaN(d.getTime())) return false;
+    const isEarlierMonth =
+      d.getFullYear() < curYear || (d.getFullYear() === curYear && d.getMonth() < curMonth);
+    return isEarlierMonth && d.getDate() === curDay;
+  });
+
+  if (monthMatches.length > 0) {
+    return {
+      label: 'On This Day • Earlier',
+      entries: monthMatches.slice(0, maxItems),
+    };
+  }
+
+  return null;
+}
+
 export function splitMasonryColumns<T extends TimelineEntryLike>(
   entries: T[]
 ): { left: MasonryItem<T>[]; right: MasonryItem<T>[] } {

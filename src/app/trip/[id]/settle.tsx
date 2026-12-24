@@ -1,3 +1,4 @@
+import { File, Paths } from 'expo-file-system';
 import * as Print from 'expo-print';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Sharing from 'expo-sharing';
@@ -26,7 +27,8 @@ import { BackButton } from '@/components/BackButton';
 import { TripRecapModal } from '@/components/TripRecapModal';
 import { TripSnapsModal } from '@/components/TripSnapsModal';
 import { TripToolsHub } from '@/components/TripToolsHub';
-import { saveFileToUserFolder, saveImageToGallery } from '@/services/media';
+import { saveFileToUserFolder, saveImageToGallery, toPortableImageUri } from '@/services/media';
+import { parseScrapbookMediaList } from '@/domain/scrapbookMedia';
 import { computeBudgetStatus } from '@/domain/tripInsights';
 import {
   createSettlement,
@@ -43,8 +45,9 @@ import {
   type ScrapbookEntry,
   type Trip,
 } from '@/db/repository';
+import { buildTripBillsCsv } from '@/domain/csvExport';
 import { formatMinorAmount, fromMinorUnits, getCurrencyInfo, toMinorUnits } from '@/domain/currency';
-import { buildTripRecapHtml } from '@/domain/pdfReport';
+import { buildTripRecapHtml, selectPdfHighlightSnaps } from '@/domain/pdfReport';
 import {
   summarizeTripByCurrency,
   type ExpenseRecord,
@@ -278,6 +281,49 @@ export default function SettleUpScreen() {
     });
   };
 
+  const handleExportCsv = async () => {
+    if (!trip) return;
+    try {
+      const csv = buildTripBillsCsv({
+        tripTitle: trip.title,
+        expenses,
+        settlements,
+        peopleById,
+      });
+      const slug = trip.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'trip';
+      const filename = `${slug}-bills.csv`;
+
+      if (Platform.OS === 'web' && typeof document !== 'undefined') {
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return;
+      }
+
+      const file = new File(Paths.cache, filename);
+      file.create({ intermediates: true, overwrite: true });
+      await file.write(csv);
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(file.uri, {
+          mimeType: 'text/csv',
+          dialogTitle: `${trip.title} Bills CSV`,
+        });
+      }
+    } catch (err) {
+      setConfirmDialog({
+        title: 'CSV Export Error',
+        message: err instanceof Error ? err.message : 'Unable to export bills CSV.',
+        hideCancel: true,
+      });
+    }
+  };
+
   const handleExportPdf = async () => {
     if (!trip || pdfBusy) return;
     setPdfBusy(true);
@@ -288,10 +334,28 @@ export default function SettleUpScreen() {
           title: s.title,
           locationLabel: s.locationLabel,
           caption: s.caption,
-          imageUri: s.imageUri,
+          imageUri: parseScrapbookMediaList(s)[0]?.uri || s.imageUri,
           createdAt: s.createdAt,
           isFavorite: s.isFavorite,
         }));
+
+      let highlightSnaps: typeof linkedSnaps | undefined;
+      if (includePhotosInPdf) {
+        const picked = selectPdfHighlightSnaps(linkedSnaps, 3);
+        if (Platform.OS === 'web') {
+          highlightSnaps = picked;
+        } else {
+          const embedded: typeof linkedSnaps = [];
+          for (const snap of picked) {
+            embedded.push({
+              ...snap,
+              imageUri: snap.imageUri ? await toPortableImageUri(snap.imageUri) : '',
+            });
+          }
+          highlightSnaps = embedded;
+        }
+      }
+
       const dateLabel =
         trip.startDate || trip.endDate
           ? `${trip.startDate ?? ''} ${trip.endDate ? `– ${trip.endDate}` : ''}`.trim()
@@ -305,11 +369,25 @@ export default function SettleUpScreen() {
         settlements,
         peopleById,
         linkedSnaps,
+        highlightSnaps,
         includePhotos: includePhotosInPdf,
       });
 
-      if (Platform.OS === 'web') {
-        await Print.printAsync({ html });
+      if (Platform.OS === 'web' && typeof document !== 'undefined') {
+        const iframe = document.createElement('iframe');
+        iframe.style.position = 'fixed';
+        iframe.style.right = '0';
+        iframe.style.bottom = '0';
+        iframe.style.width = '0';
+        iframe.style.height = '0';
+        iframe.style.border = '0';
+        iframe.srcdoc = html;
+        iframe.onload = () => {
+          iframe.contentWindow?.focus();
+          iframe.contentWindow?.print();
+          setTimeout(() => iframe.remove(), 1500);
+        };
+        document.body.appendChild(iframe);
         return;
       }
 
@@ -542,6 +620,7 @@ export default function SettleUpScreen() {
             includePhotosInPdf={includePhotosInPdf}
             onToggleIncludePhotosInPdf={() => setIncludePhotosInPdf((v) => !v)}
             onExportPdf={handleExportPdf}
+            onExportCsv={handleExportCsv}
             pdfBusy={pdfBusy}
             onError={(title, message) =>
               setConfirmDialog({ title, message, hideCancel: true })
@@ -806,66 +885,146 @@ export default function SettleUpScreen() {
           </GlassSurface>
         ) : null}
 
-        {/* Per-currency Member Breakdown (Paid − Share = Net) */}
+        {/* Design B: Clean Balances Card with Status Badges & Color-Coded Bars */}
         {detailTab === 'overview' ? summaries.map((summary) => {
           const rows = getMemberBreakdown(
             summary,
             members.map((m) => m.id)
           );
           if (rows.length === 0) return null;
+          const maxAbsNet = Math.max(1, ...rows.map((r) => Math.abs(r.netMinor)));
+          const pendingCount = summary.transfers.length;
           return (
             <GlassSurface key={`bd_${summary.currencyCode}`} variant="card" borderRadius={18} style={styles.card}>
-              <Text style={[styles.sectionLabel, { color: palette.muted }]}>
-                MEMBER BREAKDOWN ({summary.currencyCode})
-              </Text>
+              <View style={styles.cardHeader}>
+                <Text style={[styles.sectionLabel, { color: palette.ink, fontSize: 13, letterSpacing: 0 }]}>
+                  Balances ({summary.currencyCode})
+                </Text>
+                <View
+                  style={{
+                    backgroundColor: pendingCount === 0 ? palette.accentSoft : palette.dangerSoft,
+                    paddingHorizontal: 9,
+                    paddingVertical: 3,
+                    borderRadius: 999,
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: '800',
+                      color: pendingCount === 0 ? palette.accent : palette.danger,
+                    }}
+                  >
+                    {pendingCount === 0 ? 'All settled ✓' : `${pendingCount} pending`}
+                  </Text>
+                </View>
+              </View>
               {rows.map((r) => {
-                const name = peopleById[r.personId]?.name ?? r.personId;
+                const person = peopleById[r.personId];
+                const name = person?.name ?? r.personId;
                 const paid = formatMinorAmount(r.paidMinor, summary.currencyCode);
                 const share = formatMinorAmount(r.shareMinor, summary.currencyCode);
-                const settledStr =
-                  r.settledNetMinor !== 0
-                    ? ` • Settled ${formatMinorAmount(
-                        r.settledNetMinor,
-                        summary.currencyCode,
-                        { signed: true }
-                      )}`
-                    : '';
+                const absAmt = formatMinorAmount(Math.abs(r.netMinor), summary.currencyCode);
+                const isCreditor = r.netMinor > 0;
+                const isDebtor = r.netMinor < 0;
+                const barPct = Math.round((Math.abs(r.netMinor) / maxAbsNet) * 100);
+                const outgoing = summary.transfers.find((t) => t.fromPersonId === r.personId);
+                const outgoingToName = outgoing
+                  ? peopleById[outgoing.toPersonId]?.name ?? outgoing.toPersonId
+                  : null;
+                const payHint = outgoing
+                  ? `Pay ${outgoingToName} ${formatMinorAmount(outgoing.amountMinor, summary.currencyCode)} • `
+                  : '';
+
+                const statusLabel = isCreditor
+                  ? `Gets back ${absAmt}`
+                  : isDebtor
+                  ? `Owes ${absAmt}`
+                  : 'Settled ✓';
+                const statusColor = isCreditor
+                  ? palette.accent
+                  : isDebtor
+                  ? palette.danger
+                  : palette.muted;
+                const statusBg = isCreditor
+                  ? palette.accentSoft
+                  : isDebtor
+                  ? palette.dangerSoft
+                  : palette.tile;
+
                 return (
                   <View
                     key={r.personId}
                     style={[
                       styles.historyRow,
-                      { backgroundColor: useGlass ? palette.glassStrong : palette.tile },
+                      {
+                        flexDirection: 'column',
+                        alignItems: 'stretch',
+                        gap: 8,
+                        backgroundColor: useGlass ? palette.glassStrong : palette.tile,
+                      },
                     ]}
                   >
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.historyTitle, { color: palette.ink }]}>
-                        {name}
-                      </Text>
-                      <Text style={[styles.historySub, { color: palette.sub }]}>
-                        Paid {paid} − Share {share}
-                        {settledStr}
-                      </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                      <PersonAvatar
+                        name={name}
+                        color={person?.avatarColor ?? palette.accent}
+                        size={36}
+                      />
+                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                          <Text style={[styles.historyTitle, { color: palette.ink }]}>
+                            {name}
+                          </Text>
+                          <View
+                            style={{
+                              backgroundColor: statusBg,
+                              paddingHorizontal: 8,
+                              paddingVertical: 2,
+                              borderRadius: 999,
+                            }}
+                          >
+                            <Text style={{ fontSize: 11, fontWeight: '800', color: statusColor }}>
+                              {statusLabel}
+                            </Text>
+                          </View>
+                        </View>
+                        <Text style={[styles.historySub, { color: palette.sub }]} numberOfLines={1}>
+                          {payHint}Paid {paid} • Share {share}
+                        </Text>
+                      </View>
+                      {outgoing ? (
+                        <Pressable
+                          onPress={() => handleMarkPaid(outgoing)}
+                          style={[styles.paidBtn, { backgroundColor: palette.accent }]}
+                        >
+                          <Text style={[styles.paidBtnText, { color: palette.accentInk }]}>
+                            Settle
+                          </Text>
+                        </Pressable>
+                      ) : null}
                     </View>
-                    <Text
-                      style={[
-                        styles.breakdownNet,
-                        {
-                          color:
-                            r.netMinor > 0
-                              ? palette.accent
-                              : r.netMinor < 0
-                              ? palette.danger
-                              : palette.muted,
-                        },
-                      ]}
+                    <View
+                      style={{
+                        height: 6,
+                        borderRadius: 3,
+                        backgroundColor: palette.mode === 'dark' ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.08)',
+                        overflow: 'hidden',
+                      }}
                     >
-                      {r.netMinor === 0
-                        ? `${formatMinorAmount(0, summary.currencyCode)} ✓`
-                        : formatMinorAmount(r.netMinor, summary.currencyCode, {
-                            signed: true,
-                          })}
-                    </Text>
+                      <View
+                        style={{
+                          height: 6,
+                          borderRadius: 3,
+                          width: `${r.netMinor === 0 ? 100 : Math.max(10, barPct)}%`,
+                          backgroundColor: isCreditor
+                            ? palette.accent
+                            : isDebtor
+                            ? palette.danger
+                            : palette.border,
+                        }}
+                      />
+                    </View>
                   </View>
                 );
               })}

@@ -51,6 +51,7 @@ export function TripToolsHub({
   includePhotosInPdf,
   onToggleIncludePhotosInPdf,
   onExportPdf,
+  onExportCsv,
   pdfBusy,
   onError,
 }: {
@@ -60,6 +61,7 @@ export function TripToolsHub({
   includePhotosInPdf: boolean;
   onToggleIncludePhotosInPdf: () => void;
   onExportPdf: () => void;
+  onExportCsv?: () => void;
   pdfBusy: boolean;
   onError: (title: string, message: string) => void;
 }) {
@@ -584,6 +586,24 @@ export function TripToolsHub({
               {pdfBusy ? 'Generating Story PDF...' : '📖 Export Full Trip Story PDF'}
             </Text>
           </Pressable>
+
+          {onExportCsv ? (
+            <Pressable
+              onPress={onExportCsv}
+              style={[
+                styles.primaryBtn,
+                {
+                  backgroundColor: palette.accentSoft,
+                  borderWidth: 1,
+                  borderColor: palette.accent,
+                },
+              ]}
+            >
+              <Text style={[styles.primaryBtnText, { color: palette.accent }]}>
+                📊 Export Bills CSV (Excel / Sheets)
+              </Text>
+            </Pressable>
+          ) : null}
 
           {/* 2x2 Auto Trip Collage Card */}
           <View style={styles.betweenRow}>

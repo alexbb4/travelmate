@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS app_settings (
   scrapbook_view_mode TEXT NOT NULL DEFAULT 'masonry',
   onboarding_completed INTEGER NOT NULL DEFAULT 0,
   auto_save_gallery INTEGER NOT NULL DEFAULT 0,
+  app_lock_enabled INTEGER NOT NULL DEFAULT 0,
+  last_backup_at TEXT,
   ui_theme TEXT NOT NULL DEFAULT 'liquid-glass'
 );
 

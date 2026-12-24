@@ -27,6 +27,8 @@ export interface PdfRecapInput {
     createdAt: string;
     isFavorite?: boolean;
   }[];
+  /** Optional pre-selected highlight snaps (e.g. with inline data URIs for expo-print). */
+  highlightSnaps?: PdfRecapInput['linkedSnaps'];
   includePhotos?: boolean;
 }
 
@@ -144,7 +146,7 @@ export function buildTripRecapHtml(input: PdfRecapInput): string {
 
   const totalSnaps = input.linkedSnaps.length;
   const shownSnaps = input.includePhotos
-    ? selectPdfHighlightSnaps(input.linkedSnaps, 3)
+    ? input.highlightSnaps ?? selectPdfHighlightSnaps(input.linkedSnaps, 3)
     : input.linkedSnaps.slice(0, 6);
 
   const snapsHeading =

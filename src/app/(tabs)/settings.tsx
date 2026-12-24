@@ -78,6 +78,8 @@ export default function SettingsScreen() {
   const [restoreModalOpen, setRestoreModalOpen] = useState(false);
   const [savedBackups, setSavedBackups] = useState<SavedLocalBackup[]>([]);
   const [autoSaveGallery, setAutoSaveGallery] = useState(false);
+  const [appLockEnabled, setAppLockEnabled] = useState(false);
+  const [lastBackupAt, setLastBackupAt] = useState<string | null>(null);
   const [storageModalOpen, setStorageModalOpen] = useState(false);
   const [storageStats, setStorageStats] = useState<{ fileCount: number; totalBytes: number }>({
     fileCount: 0,
@@ -95,6 +97,8 @@ export default function SettingsScreen() {
     setPeople(pRows);
     setReminders(rRows);
     setAutoSaveGallery(appSet.autoSaveGallery);
+    setAppLockEnabled(appSet.appLockEnabled);
+    setLastBackupAt(appSet.lastBackupAt);
     setStorageStats(stats);
     setSavedBackups(listSavedLocalBackups());
   }, []);
@@ -182,6 +186,9 @@ export default function SettingsScreen() {
     try {
       const res = await exportBackupFile({ mode });
       setSavedBackups(listSavedLocalBackups());
+      const nowIso = new Date().toISOString();
+      await updateAppSettings({ lastBackupAt: nowIso });
+      setLastBackupAt(nowIso);
       if (res.cancelled) {
         setConfirmDialog({
           title: 'Saved In-App',
@@ -654,6 +661,25 @@ export default function SettingsScreen() {
                 thumbColor="#FFFFFF"
               />
             </View>
+            <View style={[styles.personRow, { backgroundColor: palette.tile }]}>
+              <View style={styles.rowTextWrap}>
+                <Text style={[styles.personName, { color: palette.ink }]}>
+                  🔒 App Lock (Fingerprint / PIN)
+                </Text>
+                <Text style={[styles.personSub, { color: palette.sub }]} numberOfLines={2}>
+                  Require biometrics or device PIN when opening Travelmate
+                </Text>
+              </View>
+              <Switch
+                value={appLockEnabled}
+                onValueChange={async (val) => {
+                  setAppLockEnabled(val);
+                  await updateAppSettings({ appLockEnabled: val });
+                }}
+                trackColor={{ false: palette.border, true: palette.accent }}
+                thumbColor="#FFFFFF"
+              />
+            </View>
             <Pressable
               onPress={() => setStorageModalOpen(true)}
               style={[styles.personRow, { backgroundColor: palette.tile }]}
@@ -675,10 +701,50 @@ export default function SettingsScreen() {
 
         {/* Device Backup Export & Restore */}
         <GlassSurface variant="card" borderRadius={18} style={styles.card}>
-          <Text style={[styles.sectionLabel, { color: palette.muted }]}>
-            BACKUP &amp; RESTORE
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <Text style={[styles.sectionLabel, { color: palette.muted }]}>
+              BACKUP &amp; RESTORE
+            </Text>
+            {(() => {
+              let label = 'Never backed up';
+              let color = palette.warm;
+              if (lastBackupAt) {
+                const days = Math.max(
+                  0,
+                  Math.floor((Date.now() - new Date(lastBackupAt).getTime()) / (1000 * 60 * 60 * 24))
+                );
+                label = days === 0 ? 'Backed up today' : days === 1 ? '1 day ago' : `${days} days ago`;
+                color = days <= 14 ? palette.accent : palette.warm;
+              }
+              return (
+                <Text style={{ fontSize: 11, fontWeight: '700', color }}>
+                  ● {label}
+                </Text>
+              );
+            })()}
+          </View>
           <View style={styles.peopleList}>
+            <Pressable
+              onPress={() =>
+                router.push({
+                  pathname: '/reminder',
+                  params: { targetType: 'settlement', targetId: 'home' },
+                })
+              }
+              style={[styles.personRow, { backgroundColor: palette.tile }]}
+            >
+              <View style={styles.rowTextWrap}>
+                <Text style={[styles.personName, { color: palette.ink }]}>
+                  ⏰ Backup Reminder
+                </Text>
+                <Text style={[styles.personSub, { color: palette.sub }]}>
+                  Set a monthly reminder to keep your trips &amp; memories safe
+                </Text>
+              </View>
+              <View style={[styles.pill, { backgroundColor: palette.warmSoft }]}>
+                <Text style={[styles.pillText, { color: palette.warm }]}>Set ›</Text>
+              </View>
+            </Pressable>
             <Pressable
               disabled={backupBusy}
               onPress={handleExportBackup}

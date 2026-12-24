@@ -1,6 +1,7 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Image,
   Modal,
   Pressable,
   RefreshControl,
@@ -43,7 +44,7 @@ import {
   type ScrapbookEntry,
   type Trip,
 } from '@/db/repository';
-import { filterScrapbookEntries } from '@/domain/scrapbookTimeline';
+import { filterScrapbookEntries, findOnThisDayEntries } from '@/domain/scrapbookTimeline';
 import {
   appendPhotosToMediaList,
   serializeScrapbookMediaList,
@@ -88,6 +89,7 @@ export default function ScrapbookScreen() {
   const [linkTarget, setLinkTarget] = useState<ScrapbookEntry | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [flashbackCollapsed, setFlashbackCollapsed] = useState(false);
 
   const PAGE_SIZE = 24;
 
@@ -183,6 +185,11 @@ export default function ScrapbookScreen() {
     }
     return counts;
   }, [allEntries]);
+
+  const onThisDay = useMemo(
+    () => findOnThisDayEntries(allEntries, new Date(), 6),
+    [allEntries]
+  );
 
   const visibleEntries = useMemo(() => {
     const base = filterScrapbookEntries(allEntries, {
@@ -581,6 +588,82 @@ export default function ScrapbookScreen() {
           ]}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         >
+          {onThisDay && filterId === 'all' && !searchQuery.trim() && !favoritesOnly && !vibeFilter ? (
+            <GlassSurface
+              variant="card"
+              borderRadius={18}
+              style={{ width: '100%', padding: 12, gap: 10, marginBottom: 10 }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Pressable
+                  onPress={() => setFlashbackCollapsed((c) => !c)}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}
+                >
+                  <Text style={{ fontSize: 13 }}>✨</Text>
+                  <Text style={{ fontSize: 13, fontWeight: '800', color: palette.ink }} numberOfLines={1}>
+                    {onThisDay.label}
+                  </Text>
+                  <Text style={{ fontSize: 11, color: palette.muted }}>
+                    {flashbackCollapsed ? '▾' : '▴'}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    const first = onThisDay.entries[0];
+                    if (first) {
+                      router.push({ pathname: '/scrapbook/view/[id]', params: { id: first.id } });
+                    }
+                  }}
+                  style={{
+                    backgroundColor: palette.accentSoft,
+                    paddingHorizontal: 10,
+                    paddingVertical: 5,
+                    borderRadius: 999,
+                  }}
+                >
+                  <Text style={{ fontSize: 11, fontWeight: '800', color: palette.accent }}>
+                    ▶ Play Reel
+                  </Text>
+                </Pressable>
+              </View>
+              {!flashbackCollapsed ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={{ flexGrow: 0, flexShrink: 0 }}
+                  contentContainerStyle={{ gap: 8, alignItems: 'center' }}
+                >
+                  {onThisDay.entries.slice(0, 5).map((mem) => (
+                    <Pressable
+                      key={`otd_${mem.id}`}
+                      onPress={() =>
+                        router.push({ pathname: '/scrapbook/view/[id]', params: { id: mem.id } })
+                      }
+                      style={{
+                        width: 82,
+                        padding: 4,
+                        borderRadius: 12,
+                        backgroundColor: palette.card,
+                        borderWidth: 1,
+                        borderColor: palette.border,
+                        gap: 3,
+                      }}
+                    >
+                      <Image
+                        source={{ uri: mem.imageUri }}
+                        style={{ width: '100%', height: 64, borderRadius: 8, backgroundColor: '#1E293B' }}
+                        resizeMode="cover"
+                      />
+                      <Text style={{ fontSize: 9.5, fontWeight: '700', color: palette.sub }} numberOfLines={1}>
+                        {new Date(mem.createdAt).getFullYear()}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              ) : null}
+            </GlassSurface>
+          ) : null}
+
           {loadingFeed && allEntries.length === 0 ? (
           <FeedSkeletonLoader count={4} />
         ) : visibleEntries.length === 0 ? (
@@ -766,11 +849,19 @@ export default function ScrapbookScreen() {
                     <Text
                       style={[
                         styles.reelLabel,
-                        { color: active ? palette.accent : palette.ink },
+                        { color: active ? palette.accent : palette.ink, flexShrink: 1 },
                       ]}
                       numberOfLines={1}
                     >
-                      {reel.label} ({reel.count})
+                      {reel.label}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.reelLabel,
+                        { color: active ? palette.accent : palette.sub, flexShrink: 0 },
+                      ]}
+                    >
+                      ({reel.count})
                     </Text>
                   </Pressable>
                 );

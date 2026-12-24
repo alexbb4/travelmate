@@ -19,6 +19,8 @@ export interface AppSettings {
   scrapbookViewMode: ScrapbookViewMode;
   onboardingCompleted: boolean;
   autoSaveGallery: boolean;
+  appLockEnabled: boolean;
+  lastBackupAt: string | null;
 }
 
 export interface Person {
@@ -118,8 +120,10 @@ export async function getAppSettings(): Promise<AppSettings> {
     scrapbook_view_mode: ScrapbookViewMode;
     onboarding_completed: number;
     auto_save_gallery: number;
+    app_lock_enabled?: number;
+    last_backup_at?: string | null;
   }>(
-    'SELECT theme_mode, ui_theme, default_currency, owner_person_id, scrapbook_view_mode, onboarding_completed, auto_save_gallery FROM app_settings WHERE id = 1'
+    'SELECT theme_mode, ui_theme, default_currency, owner_person_id, scrapbook_view_mode, onboarding_completed, auto_save_gallery, app_lock_enabled, last_backup_at FROM app_settings WHERE id = 1'
   );
 
   return {
@@ -130,6 +134,8 @@ export async function getAppSettings(): Promise<AppSettings> {
     scrapbookViewMode: row?.scrapbook_view_mode ?? 'masonry',
     onboardingCompleted: (row?.onboarding_completed ?? 0) === 1,
     autoSaveGallery: (row?.auto_save_gallery ?? 0) === 1,
+    appLockEnabled: (row?.app_lock_enabled ?? 0) === 1,
+    lastBackupAt: row?.last_backup_at ?? null,
   };
 }
 
@@ -138,7 +144,7 @@ export async function updateAppSettings(patch: Partial<AppSettings>): Promise<vo
   const current = await getAppSettings();
   await db.runAsync(
     `UPDATE app_settings
-     SET theme_mode = ?, ui_theme = ?, default_currency = ?, owner_person_id = ?, scrapbook_view_mode = ?, onboarding_completed = ?, auto_save_gallery = ?
+     SET theme_mode = ?, ui_theme = ?, default_currency = ?, owner_person_id = ?, scrapbook_view_mode = ?, onboarding_completed = ?, auto_save_gallery = ?, app_lock_enabled = ?, last_backup_at = ?
      WHERE id = 1`,
     [
       patch.themeMode ?? current.themeMode,
@@ -148,6 +154,8 @@ export async function updateAppSettings(patch: Partial<AppSettings>): Promise<vo
       patch.scrapbookViewMode ?? current.scrapbookViewMode,
       (patch.onboardingCompleted ?? current.onboardingCompleted) ? 1 : 0,
       (patch.autoSaveGallery ?? current.autoSaveGallery) ? 1 : 0,
+      (patch.appLockEnabled ?? current.appLockEnabled) ? 1 : 0,
+      patch.lastBackupAt !== undefined ? patch.lastBackupAt : current.lastBackupAt,
     ]
   );
 }
@@ -1665,7 +1673,7 @@ export async function restoreAllDatabaseRecords(payload: BackupPayload): Promise
 
     await db.runAsync(
       `UPDATE app_settings
-       SET theme_mode = ?, ui_theme = ?, default_currency = ?, owner_person_id = ?, scrapbook_view_mode = ?, onboarding_completed = ?, auto_save_gallery = ?
+       SET theme_mode = ?, ui_theme = ?, default_currency = ?, owner_person_id = ?, scrapbook_view_mode = ?, onboarding_completed = ?, auto_save_gallery = ?, app_lock_enabled = ?, last_backup_at = ?
        WHERE id = 1`,
       [
         payload.appSettings.themeMode,
@@ -1675,6 +1683,8 @@ export async function restoreAllDatabaseRecords(payload: BackupPayload): Promise
         payload.appSettings.scrapbookViewMode,
         payload.appSettings.onboardingCompleted ? 1 : 0,
         payload.appSettings.autoSaveGallery ? 1 : 0,
+        payload.appSettings.appLockEnabled ? 1 : 0,
+        payload.appSettings.lastBackupAt ?? null,
       ]
     );
 
