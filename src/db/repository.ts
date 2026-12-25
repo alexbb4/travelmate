@@ -42,6 +42,9 @@ export interface Trip {
   endDate: string | null;
   defaultCurrency: string;
   budgetCapMinor: number | null;
+  notes?: string | null;
+  isPinned?: boolean;
+  isArchived?: boolean;
   createdAt: string;
 }
 
@@ -57,6 +60,8 @@ export interface ScrapbookEntry {
   audioUri: string | null;
   audioDurationSec: number | null;
   isFavorite: boolean;
+  isHidden?: boolean;
+  unlockAt?: string | null;
   vibeTag: string | null;
   latitude: number | null;
   longitude: number | null;
@@ -273,6 +278,9 @@ export async function listTrips(): Promise<Trip[]> {
     end_date: string | null;
     default_currency: string;
     budget_cap_minor: number | null;
+    notes?: string | null;
+    is_pinned?: number | null;
+    is_archived?: number | null;
     created_at: string;
   }>('SELECT * FROM trips ORDER BY created_at DESC');
 
@@ -284,6 +292,9 @@ export async function listTrips(): Promise<Trip[]> {
     endDate: r.end_date,
     defaultCurrency: r.default_currency,
     budgetCapMinor: r.budget_cap_minor ?? null,
+    notes: r.notes ?? null,
+    isPinned: (r.is_pinned ?? 0) === 1,
+    isArchived: (r.is_archived ?? 0) === 1,
     createdAt: r.created_at,
   }));
 }
@@ -298,6 +309,9 @@ export async function getTripById(tripId: string): Promise<Trip | null> {
     end_date: string | null;
     default_currency: string;
     budget_cap_minor: number | null;
+    notes?: string | null;
+    is_pinned?: number | null;
+    is_archived?: number | null;
     created_at: string;
   }>('SELECT * FROM trips WHERE id = ?', [tripId]);
 
@@ -310,6 +324,9 @@ export async function getTripById(tripId: string): Promise<Trip | null> {
     endDate: r.end_date,
     defaultCurrency: r.default_currency,
     budgetCapMinor: r.budget_cap_minor ?? null,
+    notes: r.notes ?? null,
+    isPinned: (r.is_pinned ?? 0) === 1,
+    isArchived: (r.is_archived ?? 0) === 1,
     createdAt: r.created_at,
   };
 }
@@ -938,7 +955,7 @@ function buildScrapbookWhereClause(q: ScrapbookPageQuery): {
   whereSql: string;
   params: (string | number)[];
 } {
-  const clauses: string[] = [];
+  const clauses: string[] = ['COALESCE(is_hidden, 0) = 0'];
   const params: (string | number)[] = [];
 
   if (q.tripId === 'everyday') {
@@ -1307,6 +1324,147 @@ export async function toggleScrapbookFavorite(id: string, isFavorite: boolean): 
     isFavorite ? 1 : 0,
     id,
   ]);
+}
+
+export async function updateTripNotes(tripId: string, notes: string): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(`UPDATE trips SET notes = ? WHERE id = ?`, [notes, tripId]);
+}
+
+export async function setTripPinned(tripId: string, isPinned: boolean): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(`UPDATE trips SET is_pinned = ? WHERE id = ?`, [isPinned ? 1 : 0, tripId]);
+}
+
+export async function setTripArchived(tripId: string, isArchived: boolean): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(`UPDATE trips SET is_archived = ?, is_pinned = CASE WHEN ? = 1 THEN 0 ELSE is_pinned END WHERE id = ?`, [
+    isArchived ? 1 : 0,
+    isArchived ? 1 : 0,
+    tripId,
+  ]);
+}
+
+export async function setScrapbookHidden(id: string, isHidden: boolean): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(`UPDATE scrapbook_entries SET is_hidden = ? WHERE id = ?`, [
+    isHidden ? 1 : 0,
+    id,
+  ]);
+}
+
+export async function listHiddenScrapbookEntries(): Promise<ScrapbookEntry[]> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<{
+    id: string;
+    trip_id: string | null;
+    image_uri: string;
+    title: string;
+    caption: string | null;
+    location_label: string | null;
+    markups_json: string;
+    media_json: string | null;
+    audio_uri: string | null;
+    audio_duration_sec: number | null;
+    is_favorite: number | null;
+    is_hidden?: number | null;
+    vibe_tag: string | null;
+    latitude: number | null;
+    longitude: number | null;
+    created_at: string;
+  }>(`SELECT * FROM scrapbook_entries WHERE COALESCE(is_hidden, 0) = 1 ORDER BY created_at DESC`);
+  return rows.map((r) => ({
+    id: r.id,
+    tripId: r.trip_id,
+    imageUri: r.image_uri,
+    title: r.title,
+    caption: r.caption,
+    locationLabel: r.location_label,
+    markupsJson: r.markups_json,
+    mediaJson: r.media_json ?? null,
+    audioUri: r.audio_uri ?? null,
+    audioDurationSec: r.audio_duration_sec ?? null,
+    isFavorite: (r.is_favorite ?? 0) === 1,
+    isHidden: true,
+    vibeTag: r.vibe_tag ?? null,
+    latitude: r.latitude ?? null,
+    longitude: r.longitude ?? null,
+    createdAt: r.created_at,
+  }));
+}
+
+export async function setScrapbookUnlockAt(id: string, unlockAt: string | null): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(`UPDATE scrapbook_entries SET unlock_at = ? WHERE id = ?`, [unlockAt, id]);
+}
+
+function mapRawScrapbookRow(r: {
+  id: string;
+  trip_id: string | null;
+  image_uri: string;
+  title: string;
+  caption: string | null;
+  location_label: string | null;
+  markups_json: string;
+  media_json: string | null;
+  audio_uri: string | null;
+  audio_duration_sec: number | null;
+  is_favorite: number | null;
+  is_hidden?: number | null;
+  unlock_at?: string | null;
+  vibe_tag: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  created_at: string;
+}): ScrapbookEntry {
+  return {
+    id: r.id,
+    tripId: r.trip_id,
+    imageUri: r.image_uri,
+    title: r.title,
+    caption: r.caption,
+    locationLabel: r.location_label,
+    markupsJson: r.markups_json,
+    mediaJson: r.media_json ?? null,
+    audioUri: r.audio_uri ?? null,
+    audioDurationSec: r.audio_duration_sec ?? null,
+    isFavorite: (r.is_favorite ?? 0) === 1,
+    isHidden: (r.is_hidden ?? 0) === 1,
+    unlockAt: r.unlock_at ?? null,
+    vibeTag: r.vibe_tag ?? null,
+    latitude: r.latitude ?? null,
+    longitude: r.longitude ?? null,
+    createdAt: r.created_at,
+  };
+}
+
+export async function listTimeCapsuleEntries(): Promise<ScrapbookEntry[]> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<Parameters<typeof mapRawScrapbookRow>[0]>(
+    `SELECT * FROM scrapbook_entries WHERE unlock_at IS NOT NULL AND unlock_at != '' ORDER BY unlock_at ASC`
+  );
+  return rows.map(mapRawScrapbookRow);
+}
+
+export async function listAllVisibleScrapbookEntries(): Promise<ScrapbookEntry[]> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<Parameters<typeof mapRawScrapbookRow>[0]>(
+    `SELECT * FROM scrapbook_entries WHERE COALESCE(is_hidden, 0) = 0 ORDER BY created_at DESC`
+  );
+  return rows.map(mapRawScrapbookRow);
+}
+
+export async function listAllExpenseTotals(): Promise<
+  { amountMinor: number; currencyCode: string }[]
+> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<{ amount_minor: number; currency_code: string }>(
+    `SELECT amount_minor, currency_code FROM expenses`
+  );
+  return rows.map((r) => ({
+    amountMinor: r.amount_minor,
+    currencyCode: r.currency_code,
+  }));
 }
 
 // --- Trip Packing, Itinerary & Docs Vault ---

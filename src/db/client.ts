@@ -194,6 +194,37 @@ async function migrateAndSeed(db: SQLite.SQLiteDatabase): Promise<void> {
     }
     await db.execAsync('PRAGMA user_version = 13;');
   }
+
+  if (currentVersion < 14) {
+    const tripCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(trips);');
+    if (!tripCols.some((c) => c.name === 'notes')) {
+      await db.execAsync(`ALTER TABLE trips ADD COLUMN notes TEXT;`);
+    }
+    const snapCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(scrapbook_entries);');
+    if (!snapCols.some((c) => c.name === 'is_hidden')) {
+      await db.execAsync(`ALTER TABLE scrapbook_entries ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0;`);
+    }
+    await db.execAsync('PRAGMA user_version = 14;');
+  }
+
+  if (currentVersion < 15) {
+    const tripCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(trips);');
+    if (!tripCols.some((c) => c.name === 'is_pinned')) {
+      await db.execAsync(`ALTER TABLE trips ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0;`);
+    }
+    if (!tripCols.some((c) => c.name === 'is_archived')) {
+      await db.execAsync(`ALTER TABLE trips ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0;`);
+    }
+    await db.execAsync('PRAGMA user_version = 15;');
+  }
+
+  if (currentVersion < 16) {
+    const snapCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(scrapbook_entries);');
+    if (!snapCols.some((c) => c.name === 'unlock_at')) {
+      await db.execAsync(`ALTER TABLE scrapbook_entries ADD COLUMN unlock_at TEXT;`);
+    }
+    await db.execAsync('PRAGMA user_version = 16;');
+  }
 }
 
 export async function getDb(): Promise<SQLite.SQLiteDatabase> {

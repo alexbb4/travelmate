@@ -35,6 +35,9 @@ CREATE TABLE IF NOT EXISTS trips (
   end_date TEXT,
   default_currency TEXT NOT NULL DEFAULT 'INR',
   budget_cap_minor INTEGER,
+  notes TEXT,
+  is_pinned INTEGER NOT NULL DEFAULT 0,
+  is_archived INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
 
@@ -88,7 +91,9 @@ CREATE TABLE IF NOT EXISTS scrapbook_entries (
   media_json TEXT,
   audio_uri TEXT,
   audio_duration_sec INTEGER,
+  is_hidden INTEGER NOT NULL DEFAULT 0,
   is_favorite INTEGER NOT NULL DEFAULT 0,
+  unlock_at TEXT,
   vibe_tag TEXT,
   latitude REAL,
   longitude REAL,

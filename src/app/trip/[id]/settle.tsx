@@ -46,6 +46,7 @@ import {
   type Trip,
 } from '@/db/repository';
 import { buildTripBillsCsv } from '@/domain/csvExport';
+import { filterExpenses, groupExpensesByDay } from '@/domain/billsFilter';
 import { formatMinorAmount, fromMinorUnits, getCurrencyInfo, toMinorUnits } from '@/domain/currency';
 import { buildTripRecapHtml, selectPdfHighlightSnaps } from '@/domain/pdfReport';
 import {
@@ -100,6 +101,9 @@ export default function SettleUpScreen() {
   const [settleTarget, setSettleTarget] = useState<SuggestedTransfer | null>(null);
   const [settleAmtStr, setSettleAmtStr] = useState('');
   const [settleError, setSettleError] = useState<string | null>(null);
+  const [billSearch, setBillSearch] = useState('');
+  const [billCategory, setBillCategory] = useState('All');
+  const [billViewMode, setBillViewMode] = useState<'list' | 'day'>('list');
 
   const loadData = useCallback(async () => {
     if (!tripId) return;
@@ -1056,91 +1060,237 @@ export default function SettleUpScreen() {
                 </Text>
               </Pressable>
             </GlassSurface>
-          ) : (
-            <GlassSurface variant="card" borderRadius={18} style={styles.card}>
-              <View style={styles.cardHeader}>
-                <Text style={[styles.sectionLabel, { color: palette.muted }]}>
-                  EXPENSES ({expenses.length}) • TAP TO EDIT
-                </Text>
-                <Pressable
-                  onPress={() =>
-                    router.push({
-                      pathname: '/expense/add',
-                      params: { tripId },
-                    })
-                  }
-                  style={[styles.paidBtn, { backgroundColor: palette.accentSoft }]}
-                >
-                  <Text style={[styles.paidBtnText, { color: palette.accent }]}>
-                    + Add Bill
+          ) : (() => {
+            const BILL_CATS = ['All', 'Food', 'Ride', 'Stay', 'Activity', 'Shop'];
+            const filtered = filterExpenses(expenses, {
+              query: billSearch,
+              category: billCategory,
+            });
+            const dayGroups = billViewMode === 'day' ? groupExpensesByDay(filtered) : [];
+            const totalsByCur: Record<string, number> = {};
+            for (const e of filtered) {
+              totalsByCur[e.currencyCode] = (totalsByCur[e.currencyCode] ?? 0) + e.amountMinor;
+            }
+            const totalLabel = Object.entries(totalsByCur)
+              .map(([cur, minor]) => formatMinorAmount(minor, cur))
+              .join(' + ');
+
+            const renderBillRow = (exp: ExpenseRecord) => (
+              <Pressable
+                key={exp.id}
+                onPress={() =>
+                  router.push({
+                    pathname: '/expense/add',
+                    params: { tripId, expenseId: exp.id },
+                  })
+                }
+                style={[
+                  styles.historyRow,
+                  { backgroundColor: useGlass ? palette.glassStrong : palette.tile },
+                ]}
+              >
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.historyTitle, { color: palette.ink }]}>
+                    {exp.title} • {formatMinorAmount(exp.amountMinor, exp.currencyCode)}
                   </Text>
-                </Pressable>
-              </View>
-              {expenses.map((exp) => (
-                <Pressable
-                  key={exp.id}
-                  onPress={() =>
-                    router.push({
-                      pathname: '/expense/add',
-                      params: { tripId, expenseId: exp.id },
-                    })
-                  }
-                  style={[
-                    styles.historyRow,
-                    { backgroundColor: useGlass ? palette.glassStrong : palette.tile },
-                  ]}
-                >
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={[styles.historyTitle, { color: palette.ink }]}>
-                      {exp.title} • {formatMinorAmount(exp.amountMinor, exp.currencyCode)}
-                    </Text>
-                    <Text style={[styles.historySub, { color: palette.sub }]}>
-                      Paid by {peopleById[exp.paidByPersonId]?.name ?? exp.paidByPersonId} • Split{' '}
-                      {exp.splits.length} of {members.length} ({exp.splitMode})
-                    </Text>
-                  </View>
-                  {exp.scrapbookEntryId ? (
-                    <Pressable
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        router.push({
-                          pathname: '/scrapbook/view/[id]',
-                          params: { id: exp.scrapbookEntryId! },
-                        });
-                      }}
-                      hitSlop={6}
-                      style={[styles.receiptChip, { backgroundColor: palette.warmSoft }]}
-                    >
-                      <Text style={[styles.receiptChipText, { color: palette.warm }]}>📸</Text>
-                    </Pressable>
-                  ) : null}
-                  {exp.receiptUri ? (
-                    <Pressable
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        setReceiptPreview({ title: exp.title, uri: exp.receiptUri! });
-                      }}
-                      hitSlop={6}
-                      style={[styles.receiptChip, { backgroundColor: palette.accentSoft }]}
-                    >
-                      <Text style={[styles.receiptChipText, { color: palette.accent }]}>🧾</Text>
-                    </Pressable>
-                  ) : null}
+                  <Text style={[styles.historySub, { color: palette.sub }]}>
+                    Paid by {peopleById[exp.paidByPersonId]?.name ?? exp.paidByPersonId} • Split{' '}
+                    {exp.splits.length} of {members.length} ({exp.splitMode})
+                  </Text>
+                </View>
+                {exp.scrapbookEntryId ? (
                   <Pressable
                     onPress={(e) => {
                       e.stopPropagation();
-                      handleDeleteExpense(exp);
+                      router.push({
+                        pathname: '/scrapbook/view/[id]',
+                        params: { id: exp.scrapbookEntryId! },
+                      });
                     }}
                     hitSlop={6}
-                    style={[styles.receiptChip, { backgroundColor: palette.dangerSoft }]}
+                    style={[styles.receiptChip, { backgroundColor: palette.warmSoft }]}
                   >
-                    <Text style={[styles.receiptChipText, { color: palette.danger }]}>🗑️</Text>
+                    <Text style={[styles.receiptChipText, { color: palette.warm }]}>📸</Text>
                   </Pressable>
-                  <Text style={[styles.editLink, { color: palette.accent }]}>Edit ▸</Text>
+                ) : null}
+                {exp.receiptUri ? (
+                  <Pressable
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      setReceiptPreview({ title: exp.title, uri: exp.receiptUri! });
+                    }}
+                    hitSlop={6}
+                    style={[styles.receiptChip, { backgroundColor: palette.accentSoft }]}
+                  >
+                    <Text style={[styles.receiptChipText, { color: palette.accent }]}>🧾</Text>
+                  </Pressable>
+                ) : null}
+                <Pressable
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    router.push({
+                      pathname: '/expense/add',
+                      params: { tripId, cloneFromExpenseId: exp.id },
+                    });
+                  }}
+                  hitSlop={6}
+                  style={[styles.receiptChip, { backgroundColor: palette.accentSoft }]}
+                >
+                  <Text style={[styles.receiptChipText, { color: palette.accent }]}>⧉</Text>
                 </Pressable>
-              ))}
-            </GlassSurface>
-          )
+                <Pressable
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    handleDeleteExpense(exp);
+                  }}
+                  hitSlop={6}
+                  style={[styles.receiptChip, { backgroundColor: palette.dangerSoft }]}
+                >
+                  <Text style={[styles.receiptChipText, { color: palette.danger }]}>🗑️</Text>
+                </Pressable>
+                <Text style={[styles.editLink, { color: palette.accent }]}>Edit ▸</Text>
+              </Pressable>
+            );
+
+            return (
+              <GlassSurface variant="card" borderRadius={18} style={styles.card}>
+                <View style={styles.cardHeader}>
+                  <View style={{ flexDirection: 'row', gap: 4 }}>
+                    {(['list', 'day'] as const).map((mode) => {
+                      const active = billViewMode === mode;
+                      return (
+                        <Pressable
+                          key={mode}
+                          onPress={() => setBillViewMode(mode)}
+                          style={{
+                            paddingHorizontal: 10,
+                            paddingVertical: 5,
+                            borderRadius: 999,
+                            backgroundColor: active ? palette.accent : palette.tile,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              fontWeight: '800',
+                              color: active ? palette.accentInk : palette.sub,
+                            }}
+                          >
+                            {mode === 'list' ? 'List' : 'By Day'}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  <Pressable
+                    onPress={() =>
+                      router.push({
+                        pathname: '/expense/add',
+                        params: { tripId },
+                      })
+                    }
+                    style={[styles.paidBtn, { backgroundColor: palette.accentSoft }]}
+                  >
+                    <Text style={[styles.paidBtnText, { color: palette.accent }]}>
+                      + Add Bill
+                    </Text>
+                  </Pressable>
+                </View>
+
+                <TextInput
+                  value={billSearch}
+                  onChangeText={setBillSearch}
+                  placeholder="🔍 Search bills..."
+                  placeholderTextColor={palette.muted}
+                  style={{
+                    backgroundColor: palette.tile,
+                    color: palette.ink,
+                    borderRadius: 12,
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    fontSize: 13,
+                    borderWidth: 1,
+                    borderColor: palette.border,
+                  }}
+                />
+
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={{ flexGrow: 0, flexShrink: 0 }}
+                  contentContainerStyle={{ gap: 6, alignItems: 'center' }}
+                >
+                  {BILL_CATS.map((cat) => {
+                    const active = billCategory === cat;
+                    return (
+                      <Pressable
+                        key={cat}
+                        onPress={() => setBillCategory(cat)}
+                        style={{
+                          paddingHorizontal: 10,
+                          paddingVertical: 5,
+                          borderRadius: 999,
+                          backgroundColor: active ? palette.accentSoft : palette.tile,
+                          borderWidth: 1,
+                          borderColor: active ? palette.accent : palette.border,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: '700',
+                            color: active ? palette.accent : palette.sub,
+                          }}
+                        >
+                          {cat}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+
+                <Text style={[styles.sectionLabel, { color: palette.muted }]}>
+                  Showing {filtered.length} {filtered.length === 1 ? 'bill' : 'bills'}
+                  {totalLabel ? ` • ${totalLabel}` : ''}
+                </Text>
+
+                {filtered.length === 0 ? (
+                  <Text style={[styles.emptyText, { color: palette.sub }]}>
+                    No bills match your filter.
+                  </Text>
+                ) : billViewMode === 'day' ? (
+                  dayGroups.map((dg) => {
+                    const dayTotal = Object.entries(dg.totalByCurrency)
+                      .map(([cur, minor]) => formatMinorAmount(minor, cur))
+                      .join(' + ');
+                    return (
+                      <View key={dg.dateKey} style={{ gap: 6 }}>
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            paddingHorizontal: 4,
+                            paddingTop: 4,
+                          }}
+                        >
+                          <Text style={{ fontSize: 11, fontWeight: '800', color: palette.accent }}>
+                            {dg.label}
+                          </Text>
+                          <Text style={{ fontSize: 11, fontWeight: '800', color: palette.ink }}>
+                            {dayTotal}
+                          </Text>
+                        </View>
+                        {dg.expenses.map(renderBillRow)}
+                      </View>
+                    );
+                  })
+                ) : (
+                  filtered.map(renderBillRow)
+                )}
+              </GlassSurface>
+            );
+          })()
         ) : null}
       </ScrollView>
       </KeyboardAwareContainer>

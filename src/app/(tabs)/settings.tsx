@@ -661,6 +661,118 @@ export default function SettingsScreen() {
                 thumbColor="#FFFFFF"
               />
             </View>
+            <Pressable
+              onPress={() => router.push('/passport' as any)}
+              style={[styles.personRow, { backgroundColor: palette.tile }]}
+            >
+              <View style={styles.rowTextWrap}>
+                <Text style={[styles.personName, { color: palette.ink }]}>
+                  🛂 Travelmate Passport
+                </Text>
+                <Text style={[styles.personSub, { color: palette.sub }]}>
+                  Collectible vintage ink stamps for every trip &amp; place
+                </Text>
+              </View>
+              <View style={[styles.pill, { backgroundColor: palette.accentSoft }]}>
+                <Text style={[styles.pillText, { color: palette.accent }]}>Open ›</Text>
+              </View>
+            </Pressable>
+            <Pressable
+              onPress={() => router.push('/badges' as any)}
+              style={[styles.personRow, { backgroundColor: palette.tile }]}
+            >
+              <View style={styles.rowTextWrap}>
+                <Text style={[styles.personName, { color: palette.ink }]}>
+                  🏆 Trophy Shelf
+                </Text>
+                <Text style={[styles.personSub, { color: palette.sub }]}>
+                  Explorer badges &amp; streaks earned from real journeys
+                </Text>
+              </View>
+              <View style={[styles.pill, { backgroundColor: palette.accentSoft }]}>
+                <Text style={[styles.pillText, { color: palette.accent }]}>View ›</Text>
+              </View>
+            </Pressable>
+            <Pressable
+              onPress={() => router.push('/wall' as any)}
+              style={[styles.personRow, { backgroundColor: palette.tile }]}
+            >
+              <View style={styles.rowTextWrap}>
+                <Text style={[styles.personName, { color: palette.ink }]}>
+                  📌 Pinned Polaroid Wall
+                </Text>
+                <Text style={[styles.personSub, { color: palette.sub }]}>
+                  Corkboard &amp; fridge collage of your favorite snaps
+                </Text>
+              </View>
+              <View style={[styles.pill, { backgroundColor: palette.card }]}>
+                <Text style={[styles.pillText, { color: palette.ink }]}>Open ›</Text>
+              </View>
+            </Pressable>
+            <Pressable
+              onPress={() => router.push('/capsules' as any)}
+              style={[styles.personRow, { backgroundColor: palette.tile }]}
+            >
+              <View style={styles.rowTextWrap}>
+                <Text style={[styles.personName, { color: palette.ink }]}>
+                  ⏳ Time Capsules
+                </Text>
+                <Text style={[styles.personSub, { color: palette.sub }]}>
+                  Seal memories behind a wax stamp until a future date
+                </Text>
+              </View>
+              <View style={[styles.pill, { backgroundColor: palette.card }]}>
+                <Text style={[styles.pillText, { color: palette.ink }]}>Open ›</Text>
+              </View>
+            </Pressable>
+            <Pressable
+              onPress={() => router.push('/reel' as any)}
+              style={[styles.personRow, { backgroundColor: palette.tile }]}
+            >
+              <View style={styles.rowTextWrap}>
+                <Text style={[styles.personName, { color: palette.ink }]}>
+                  🎬 Voice Story Reel
+                </Text>
+                <Text style={[styles.personSub, { color: palette.sub }]}>
+                  Auto-playing Ken-Burns slideshow with voice notes
+                </Text>
+              </View>
+              <View style={[styles.pill, { backgroundColor: palette.accentSoft }]}>
+                <Text style={[styles.pillText, { color: palette.accent }]}>Play ›</Text>
+              </View>
+            </Pressable>
+            <Pressable
+              onPress={() => router.push('/stats' as any)}
+              style={[styles.personRow, { backgroundColor: palette.tile }]}
+            >
+              <View style={styles.rowTextWrap}>
+                <Text style={[styles.personName, { color: palette.ink }]}>
+                  📊 Your Travel Stats
+                </Text>
+                <Text style={[styles.personSub, { color: palette.sub }]}>
+                  Trips, memories, distance traveled &amp; top vibe
+                </Text>
+              </View>
+              <View style={[styles.pill, { backgroundColor: palette.accentSoft }]}>
+                <Text style={[styles.pillText, { color: palette.accent }]}>View ›</Text>
+              </View>
+            </Pressable>
+            <Pressable
+              onPress={() => router.push('/hidden' as any)}
+              style={[styles.personRow, { backgroundColor: palette.tile }]}
+            >
+              <View style={styles.rowTextWrap}>
+                <Text style={[styles.personName, { color: palette.ink }]}>
+                  🔐 Hidden Memories
+                </Text>
+                <Text style={[styles.personSub, { color: palette.sub }]}>
+                  Private folder protected by biometrics or device PIN
+                </Text>
+              </View>
+              <View style={[styles.pill, { backgroundColor: palette.card }]}>
+                <Text style={[styles.pillText, { color: palette.ink }]}>Open ›</Text>
+              </View>
+            </Pressable>
             <View style={[styles.personRow, { backgroundColor: palette.tile }]}>
               <View style={styles.rowTextWrap}>
                 <Text style={[styles.personName, { color: palette.ink }]}>

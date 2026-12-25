@@ -75,12 +75,14 @@ export default function AddExpenseScreen() {
   const {
     tripId: paramTripId,
     expenseId,
+    cloneFromExpenseId,
     scrapbookEntryId: paramScrapbookId,
     prefillTitle,
     prefillReceiptUri,
   } = useLocalSearchParams<{
     tripId?: string;
     expenseId?: string;
+    cloneFromExpenseId?: string;
     scrapbookEntryId?: string;
     prefillTitle?: string;
     prefillReceiptUri?: string;
@@ -137,7 +139,11 @@ export default function AddExpenseScreen() {
     Promise.all([
       getTripById(activeTripId),
       getTripMembers(activeTripId),
-      expenseId ? getExpenseById(expenseId) : Promise.resolve(null),
+      expenseId
+        ? getExpenseById(expenseId)
+        : cloneFromExpenseId
+        ? getExpenseById(cloneFromExpenseId)
+        : Promise.resolve(null),
     ]).then(([t, m, existing]) => {
       if (cancelled) return;
       if (t) {
@@ -183,7 +189,7 @@ export default function AddExpenseScreen() {
     return () => {
       cancelled = true;
     };
-  }, [activeTripId, expenseId]);
+  }, [activeTripId, expenseId, cloneFromExpenseId]);
 
   const currencyInfo = getCurrencyInfo(currencyCode);
 

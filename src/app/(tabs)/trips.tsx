@@ -25,6 +25,8 @@ import {
   listTripItineraryItems,
   listTripPackingItems,
   listTripSettlements,
+  setTripArchived,
+  setTripPinned,
   type ScrapbookEntry,
   type Trip,
 } from '@/db/repository';
@@ -65,6 +67,7 @@ export default function TripsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [countdownBanner, setCountdownBanner] = useState<TripCountdownBanner | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
 
   const TRIP_PAGE_SIZE = 20;
 
@@ -357,7 +360,19 @@ export default function TripsScreen() {
             </Pressable>
           </GlassSurface>
         ) : (
-          items.map(({ trip, memberCount, summaries, latestExpense, scrapbookCount }) => {
+          (() => {
+            const visibleItems = items
+              .filter((x) => (showArchived ? true : !x.trip.isArchived))
+              .sort((a, b) => {
+                const aArch = a.trip.isArchived ? 1 : 0;
+                const bArch = b.trip.isArchived ? 1 : 0;
+                if (aArch !== bArch) return aArch - bArch;
+                return (b.trip.isPinned ? 1 : 0) - (a.trip.isPinned ? 1 : 0);
+              });
+            const archivedCount = items.filter((x) => x.trip.isArchived).length;
+            return (
+              <>
+              {visibleItems.map(({ trip, memberCount, summaries, latestExpense, scrapbookCount }) => {
             const primarySummary = summaries[0];
             const currencyBadges =
               summaries.length > 0
@@ -409,6 +424,40 @@ export default function TripsScreen() {
                         </View>
                       </Pressable>
                       <View style={styles.passTopRight}>
+                        <Pressable
+                          onPress={async () => {
+                            await setTripPinned(trip.id, !trip.isPinned);
+                            await loadTrips();
+                          }}
+                          accessibilityLabel={trip.isPinned ? `Unpin ${trip.title}` : `Pin ${trip.title}`}
+                          style={[
+                            styles.editPill,
+                            {
+                              backgroundColor: trip.isPinned ? palette.warmSoft : useGlass ? palette.glassStrong : palette.tile,
+                              borderColor: trip.isPinned ? palette.warm : useGlass ? palette.glassBorder : 'transparent',
+                              borderWidth: trip.isPinned || useGlass ? 1 : 0,
+                            },
+                          ]}
+                        >
+                          <Text style={{ fontSize: 11 }}>{trip.isPinned ? '📌' : '📍'}</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={async () => {
+                            await setTripArchived(trip.id, !trip.isArchived);
+                            await loadTrips();
+                          }}
+                          accessibilityLabel={trip.isArchived ? `Unarchive ${trip.title}` : `Archive ${trip.title}`}
+                          style={[
+                            styles.editPill,
+                            {
+                              backgroundColor: trip.isArchived ? palette.accentSoft : useGlass ? palette.glassStrong : palette.tile,
+                              borderColor: trip.isArchived ? palette.accent : useGlass ? palette.glassBorder : 'transparent',
+                              borderWidth: trip.isArchived || useGlass ? 1 : 0,
+                            },
+                          ]}
+                        >
+                          <Text style={{ fontSize: 11 }}>{trip.isArchived ? '↩️' : '📦'}</Text>
+                        </Pressable>
                         <Pressable
                           onPress={() => setMembersModalTrip(trip)}
                           accessibilityLabel={`View ${trip.title} members`}
@@ -493,6 +542,17 @@ export default function TripsScreen() {
                             {trip.startDate || trip.endDate
                               ? `${trip.startDate ?? ''} ${trip.endDate ? `– ${trip.endDate}` : ''}`.trim()
                               : 'Ongoing trip'}
+                          </Text>
+                          <Text
+                            style={{
+                              fontSize: 10,
+                              fontWeight: '800',
+                              letterSpacing: 1.2,
+                              color: palette.accent,
+                              marginTop: 2,
+                            }}
+                          >
+                            HOME ──✈── {trip.title.replace(/[^a-zA-Z]/g, '').slice(0, 3).toUpperCase() || 'TRP'}
                           </Text>
                         </View>
                         <View style={styles.passTotalCol}>
@@ -580,6 +640,31 @@ export default function TripsScreen() {
                     ]}
                   >
                     <Pressable onPress={openTripDetail} style={{ flexShrink: 1 }}>
+                      {allSettled ? (
+                        <View
+                          style={{
+                            borderWidth: 1.8,
+                            borderColor: palette.accent,
+                            borderRadius: 6,
+                            paddingHorizontal: 8,
+                            paddingVertical: 2,
+                            alignSelf: 'flex-start',
+                            marginBottom: 4,
+                            transform: [{ rotate: '-6deg' }],
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 10,
+                              fontWeight: '900',
+                              letterSpacing: 1.4,
+                              color: palette.accent,
+                            }}
+                          >
+                            SETTLED
+                          </Text>
+                        </View>
+                      ) : null}
                       <Text
                         style={[
                           styles.netText,
@@ -731,7 +816,35 @@ export default function TripsScreen() {
                 ) : null}
               </View>
             );
-          })
+          })}
+          {archivedCount > 0 ? (
+            <Pressable
+              onPress={() => setShowArchived((v) => !v)}
+              style={{ width: '100%', marginTop: 4 }}
+            >
+              <GlassSurface
+                variant="card"
+                borderRadius={16}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  paddingHorizontal: 14,
+                  paddingVertical: 11,
+                }}
+              >
+                <Text style={{ fontSize: 13, fontWeight: '800', color: palette.ink }}>
+                  📦 Archived Trips ({archivedCount})
+                </Text>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: palette.muted }}>
+                  {showArchived ? 'Hide ▴' : 'Show ▾'}
+                </Text>
+              </GlassSurface>
+            </Pressable>
+          ) : null}
+          </>
+          );
+          })()
         )}
 
         <LoadMoreFooter

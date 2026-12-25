@@ -39,6 +39,7 @@ import {
   listReminders,
   listScrapbookEntriesPage,
   listTrips,
+  setScrapbookHidden,
   updateScrapbookEntry,
   type ReminderRecord,
   type ScrapbookEntry,
@@ -769,6 +770,11 @@ export default function ScrapbookScreen() {
             params: { targetType: 'scrapbook', targetId: entry.id },
           })
         }
+        onToggleHidden={async (entry) => {
+          setMenuEntry(null);
+          await setScrapbookHidden(entry.id, !entry.isHidden);
+          await loadData();
+        }}
         onDelete={handleDeleteEntry}
       />
 

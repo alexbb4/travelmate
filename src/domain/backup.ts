@@ -31,6 +31,9 @@ export interface BackupTrip {
   endDate: string | null;
   defaultCurrency: string;
   budgetCapMinor?: number | null;
+  notes?: string | null;
+  isPinned?: boolean;
+  isArchived?: boolean;
   createdAt: string;
 }
 
@@ -82,6 +85,7 @@ export interface BackupScrapbookEntry {
   audioUri?: string | null;
   audioDurationSec?: number | null;
   isFavorite?: boolean;
+  isHidden?: boolean;
   vibeTag?: string | null;
   latitude?: number | null;
   longitude?: number | null;

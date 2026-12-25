@@ -447,6 +447,9 @@ export function JourneyMapView({
   const [tileProgress, setTileProgress] = useState<{ done: number; total: number } | null>(null);
   const [cachedTileCount, setCachedTileCount] = useState(0);
   const [stopsExpanded, setStopsExpanded] = useState(false);
+  const [replayActive, setReplayActive] = useState(false);
+  const [replayPlaying, setReplayPlaying] = useState(false);
+  const [replaySpeed, setReplaySpeed] = useState<1 | 2>(1);
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
   const [customPickerOpen, setCustomPickerOpen] = useState(false);
   const [draftFrom, setDraftFrom] = useState<Date>(() => new Date(customFrom));
@@ -964,8 +967,140 @@ export function JourneyMapView({
 
   const renderControls = () => renderSlimTopBar();
 
+  useEffect(() => {
+    if (!replayActive || !replayPlaying || summary.stops.length < 2) return;
+    const ms = replaySpeed === 2 ? 1200 : 2200;
+    const timer = setInterval(() => {
+      setActiveStopIdx((prev) => {
+        const next = (prev ?? 0) + 1;
+        if (next >= summary.stops.length) {
+          setReplayPlaying(false);
+          return summary.stops.length - 1;
+        }
+        return next;
+      });
+    }, ms);
+    return () => clearInterval(timer);
+  }, [replayActive, replayPlaying, replaySpeed, summary.stops.length]);
+
+  const startJourneyReplay = () => {
+    if (summary.stops.length === 0) return;
+    setStopsExpanded(false);
+    setActiveStopIdx(0);
+    setReplayActive(true);
+    setReplayPlaying(true);
+  };
+
   const renderScrubber = () => {
     if (summary.stops.length === 0) return null;
+
+    if (replayActive) {
+      const currentStop = summary.stops[Math.max(0, Math.min(safeActiveIdx, summary.stops.length - 1))];
+      const firstPhoto = currentStop ? getFirstSnapPhotoUri(currentStop.entry) : '';
+      const pct = Math.round(((safeActiveIdx + 1) / Math.max(1, summary.stops.length)) * 100);
+      return (
+        <View
+          style={[
+            styles.floatingBottomWrap,
+            { bottom: isFloatingDock ? Math.max(86, insets.bottom + 80) : 12, gap: 10 },
+          ]}
+          pointerEvents="box-none"
+        >
+          {currentStop ? (
+            <Pressable
+              onPress={() => onOpenEntry(currentStop.entry)}
+              style={{
+                alignSelf: 'center',
+                width: 224,
+                backgroundColor: isDark ? '#0F172A' : '#FFFFFF',
+                borderRadius: 16,
+                padding: 7,
+                borderWidth: 1,
+                borderColor: palette.border,
+                shadowColor: '#000',
+                shadowOpacity: 0.22,
+                shadowRadius: 10,
+                shadowOffset: { width: 0, height: 6 },
+                elevation: 6,
+                transform: [{ rotate: safeActiveIdx % 2 === 0 ? '-1.5deg' : '1.5deg' }],
+              }}
+            >
+              {firstPhoto ? (
+                <Image
+                  source={{ uri: firstPhoto }}
+                  style={{ width: '100%', height: 112, borderRadius: 11, backgroundColor: '#1E293B' }}
+                  resizeMode="cover"
+                />
+              ) : null}
+              <Text
+                style={{ fontSize: 12.5, fontWeight: '800', color: palette.ink, marginTop: 6 }}
+                numberOfLines={1}
+              >
+                {currentStop.entry.title}
+              </Text>
+              <Text style={{ fontSize: 10.5, fontWeight: '600', color: palette.sub }}>
+                Stop {safeActiveIdx + 1} of {summary.stops.length} • {currentStop.adaptiveTimeLabel}
+              </Text>
+            </Pressable>
+          ) : null}
+
+          <GlassSurface variant="modal" borderRadius={20} style={{ padding: 12, gap: 8 }}>
+            <View style={{ height: 5, borderRadius: 3, backgroundColor: palette.tile, overflow: 'hidden' }}>
+              <View style={{ height: 5, borderRadius: 3, width: `${pct}%`, backgroundColor: '#4285F4' }} />
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <Pressable
+                onPress={() => {
+                  if (!replayPlaying && safeActiveIdx >= summary.stops.length - 1) {
+                    setActiveStopIdx(0);
+                  }
+                  setReplayPlaying((p) => !p);
+                }}
+                style={{
+                  backgroundColor: palette.accent,
+                  paddingHorizontal: 14,
+                  paddingVertical: 7,
+                  borderRadius: 999,
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '800', color: palette.accentInk }}>
+                  {replayPlaying ? '⏸ Pause' : '▶ Play'}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setReplaySpeed((s) => (s === 1 ? 2 : 1))}
+                style={{
+                  backgroundColor: palette.tile,
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                  borderRadius: 999,
+                }}
+              >
+                <Text style={{ fontSize: 11.5, fontWeight: '800', color: palette.ink }}>
+                  {replaySpeed}x
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setReplayPlaying(false);
+                  setReplayActive(false);
+                }}
+                style={{
+                  backgroundColor: palette.dangerSoft,
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                  borderRadius: 999,
+                }}
+              >
+                <Text style={{ fontSize: 11.5, fontWeight: '800', color: palette.danger }}>
+                  ✕ Exit
+                </Text>
+              </Pressable>
+            </View>
+          </GlassSurface>
+        </View>
+      );
+    }
     const innerContent = (
       <>
         <View style={styles.scrubberHead}>
@@ -1064,7 +1199,12 @@ export function JourneyMapView({
         <View
           style={[
             styles.collapsedStopWrap,
-            { bottom: isFloatingDock ? Math.max(88, insets.bottom + 82) : 14 },
+            {
+              bottom: isFloatingDock ? Math.max(88, insets.bottom + 82) : 14,
+              flexDirection: 'row',
+              gap: 8,
+              alignItems: 'center',
+            },
           ]}
           pointerEvents="box-none"
         >
@@ -1079,6 +1219,19 @@ export function JourneyMapView({
               </Text>
             </GlassSurface>
           </Pressable>
+          {summary.stops.length >= 2 ? (
+            <Pressable onPress={startJourneyReplay}>
+              <GlassSurface
+                variant="dock"
+                borderRadius={RADII.pill}
+                style={[styles.collapsedStopPill, { backgroundColor: palette.accent }]}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '800', color: palette.accentInk }}>
+                  ▶ Replay
+                </Text>
+              </GlassSurface>
+            </Pressable>
+          ) : null}
         </View>
       );
     }

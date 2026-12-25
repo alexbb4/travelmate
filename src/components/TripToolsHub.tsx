@@ -1,3 +1,4 @@
+import { useRouter } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -25,6 +26,7 @@ import {
   listTripPackingItems,
   toggleTripItineraryItem,
   toggleTripPackingItem,
+  updateTripNotes,
   type ScrapbookEntry,
   type Trip,
   type TripDoc,
@@ -39,10 +41,11 @@ import { parseScrapbookMediaList } from '@/domain/scrapbookMedia';
 import type { ExpenseRecord } from '@/domain/settlement';
 import { computeCategorySpend, PACKING_TEMPLATES } from '@/domain/tripInsights';
 import { pickDocMedia } from '@/services/media';
+import { startVoiceDictation } from '@/services/voice';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { RADII } from '@/theme/tokens';
 
-type HubTab = 'plan' | 'pack' | 'vault' | 'spend' | 'export';
+type HubTab = 'plan' | 'pack' | 'vault' | 'notes' | 'spend' | 'export';
 
 export function TripToolsHub({
   trip,
@@ -66,6 +69,7 @@ export function TripToolsHub({
   onError: (title: string, message: string) => void;
 }) {
   const { palette, themeSpec } = useAppTheme();
+  const router = useRouter();
   const useGlass = themeSpec.surface.useBlur;
   const [tab, setTab] = useState<HubTab>('plan');
 
@@ -89,6 +93,18 @@ export function TripToolsHub({
   // Collage state
   const collageRef = useRef<React.ComponentRef<typeof View>>(null);
   const [collageOffset, setCollageOffset] = useState(0);
+  const [tripNotes, setTripNotes] = useState(trip.notes ?? '');
+  const [notesSavedLabel, setNotesSavedLabel] = useState('');
+
+  useEffect(() => {
+    setTripNotes(trip.notes ?? '');
+  }, [trip.id, trip.notes]);
+
+  const handleSaveNotes = async (next: string) => {
+    setTripNotes(next);
+    await updateTripNotes(trip.id, next);
+    setNotesSavedLabel('Auto-saved ✓');
+  };
   const [collageBusy, setCollageBusy] = useState(false);
 
   const loadTools = useCallback(async () => {
@@ -214,6 +230,7 @@ export function TripToolsHub({
     { id: 'plan', icon: '🗓️', label: 'Plan' },
     { id: 'pack', icon: '🧳', label: 'Pack' },
     { id: 'vault', icon: '🪪', label: 'Vault' },
+    { id: 'notes', icon: '📝', label: 'Notes' },
     { id: 'spend', icon: '📊', label: 'Spend' },
     { id: 'export', icon: '🎞️', label: 'Export' },
   ];
@@ -542,6 +559,81 @@ export function TripToolsHub({
         </View>
       ) : null}
 
+      {/* TAB: TRIP NOTES / SCRATCHPAD */}
+      {tab === 'notes' ? (
+        <View style={styles.panel}>
+          <View style={styles.betweenRow}>
+            <Text style={[styles.sectionTitle, { color: palette.ink }]}>📝 Quick Notes</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              {notesSavedLabel ? (
+                <Text style={{ fontSize: 11, color: palette.muted, fontWeight: '600' }}>
+                  {notesSavedLabel}
+                </Text>
+              ) : null}
+              <Pressable
+                onPress={() =>
+                  startVoiceDictation({
+                    onTranscript: (txt, isFinal) => {
+                      if (!isFinal) return;
+                      void handleSaveNotes(tripNotes.trim() ? `${tripNotes.trim()}\n${txt}` : txt);
+                    },
+                    onError: (msg) => onError('Voice Dictation', msg),
+                  })
+                }
+                style={[styles.miniPill, { backgroundColor: palette.accentSoft }]}
+              >
+                <Text style={{ fontSize: 11, fontWeight: '800', color: palette.accent }}>
+                  🎙️ Dictate
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+          <TextInput
+            value={tripNotes}
+            onChangeText={(txt) => void handleSaveNotes(txt)}
+            placeholder={'• Villa Wi-Fi password\n• Driver phone number\n• Must-try cafés & tips'}
+            placeholderTextColor={palette.muted}
+            multiline
+            textAlignVertical="top"
+            style={{
+              minHeight: 150,
+              borderRadius: 14,
+              borderWidth: 1,
+              borderColor: palette.border,
+              backgroundColor: palette.tile,
+              color: palette.ink,
+              padding: 12,
+              fontSize: 13.5,
+              lineHeight: 20,
+            }}
+          />
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Pressable
+              onPress={() =>
+                void handleSaveNotes(tripNotes ? `${tripNotes}\n• ` : '• ')
+              }
+              style={[styles.miniPill, { backgroundColor: palette.tile }]}
+            >
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: palette.ink }}>
+                + Bullet
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() =>
+                void handleSaveNotes(
+                  tripNotes ? `${tripNotes}\n• Contact: ` : '• Contact: '
+                )
+              }
+              style={[styles.miniPill, { backgroundColor: palette.tile }]}
+            >
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: palette.ink }}>
+                + Contact
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+
       {/* TAB 5: FULL STORY PDF + 2x2 TRIP COLLAGE */}
       {tab === 'export' ? (
         <View style={styles.panel}>
@@ -604,6 +696,45 @@ export function TripToolsHub({
               </Text>
             </Pressable>
           ) : null}
+
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Pressable
+              onPress={() =>
+                router.push({ pathname: '/trip/[id]/receipt', params: { id: trip.id } } as any)
+              }
+              style={[
+                styles.primaryBtn,
+                {
+                  flex: 1,
+                  backgroundColor: palette.tile,
+                  borderWidth: 1,
+                  borderColor: palette.border,
+                },
+              ]}
+            >
+              <Text style={[styles.primaryBtnText, { color: palette.ink }]}>
+                🧾 Trip Receipt
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() =>
+                router.push({ pathname: '/trip/[id]/palette', params: { id: trip.id } } as any)
+              }
+              style={[
+                styles.primaryBtn,
+                {
+                  flex: 1,
+                  backgroundColor: palette.tile,
+                  borderWidth: 1,
+                  borderColor: palette.border,
+                },
+              ]}
+            >
+              <Text style={[styles.primaryBtnText, { color: palette.ink }]}>
+                🎨 Mood Palette
+              </Text>
+            </Pressable>
+          </View>
 
           {/* 2x2 Auto Trip Collage Card */}
           <View style={styles.betweenRow}>

@@ -14,6 +14,7 @@ interface ScrapbookCardActionsProps {
   onEditMarkup: (entry: ScrapbookEntry) => void;
   onSharePostcard: (entry: ScrapbookEntry) => void;
   onSetReminder: (entry: ScrapbookEntry) => void;
+  onToggleHidden?: (entry: ScrapbookEntry) => void;
   onDelete: (entry: ScrapbookEntry) => void;
 }
 
@@ -25,6 +26,7 @@ export function ScrapbookCardActions({
   onEditMarkup,
   onSharePostcard,
   onSetReminder,
+  onToggleHidden,
   onDelete,
 }: ScrapbookCardActionsProps) {
   const { palette } = useAppTheme();
@@ -60,6 +62,17 @@ export function ScrapbookCardActions({
       color: palette.warm,
       onPress: () => onSetReminder(entry),
     },
+    ...(onToggleHidden
+      ? [
+          {
+            icon: '🙈',
+            label: entry.isHidden ? 'Unhide Memory' : 'Move to Hidden',
+            bg: palette.tile,
+            color: palette.ink,
+            onPress: () => onToggleHidden(entry),
+          },
+        ]
+      : []),
     {
       icon: '🗑️',
       label: 'Delete Memory',

@@ -74,12 +74,21 @@ function RootNavigator() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="trip/create" />
         <Stack.Screen name="trip/[id]/settle" />
+        <Stack.Screen name="trip/[id]/receipt" />
+        <Stack.Screen name="trip/[id]/palette" />
         <Stack.Screen name="expense/add" />
         <Stack.Screen name="scrapbook/[id]" />
         <Stack.Screen name="scrapbook/view/[id]" />
         <Stack.Screen name="scrapbook/postcard" />
         <Stack.Screen name="reminder" />
         <Stack.Screen name="share" />
+        <Stack.Screen name="stats" />
+        <Stack.Screen name="hidden" />
+        <Stack.Screen name="passport" />
+        <Stack.Screen name="capsules" />
+        <Stack.Screen name="wall" />
+        <Stack.Screen name="badges" />
+        <Stack.Screen name="reel" />
       </Stack>
     </>
   );

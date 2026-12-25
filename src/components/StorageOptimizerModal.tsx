@@ -1,7 +1,9 @@
+import { File } from 'expo-file-system';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -47,6 +49,8 @@ export function StorageOptimizerModal({
   const [busy, setBusy] = useState(false);
   const [report, setReport] = useState<DetailedStorageReport | null>(null);
   const [photoUris, setPhotoUris] = useState<string[]>([]);
+  const [oversizedCount, setOversizedCount] = useState(0);
+  const [duplicateSizeCount, setDuplicateSizeCount] = useState(0);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
 
   const loadReport = useCallback(async () => {
@@ -64,6 +68,29 @@ export function StorageOptimizerModal({
         if (e.imageUri) uris.push(e.imageUri);
       }
       setPhotoUris(uris);
+      if (Platform.OS !== 'web') {
+        let over = 0;
+        const sizeSeen = new Map<number, number>();
+        for (const u of uris) {
+          try {
+            const f = new File(u);
+            const sz = f.size ?? 0;
+            if (sz > 3 * 1024 * 1024) over += 1;
+            if (sz > 0) sizeSeen.set(sz, (sizeSeen.get(sz) ?? 0) + 1);
+          } catch {
+            // Skip unreadable URIs cleanly.
+          }
+        }
+        let dupes = 0;
+        for (const c of sizeSeen.values()) {
+          if (c > 1) dupes += c - 1;
+        }
+        setOversizedCount(over);
+        setDuplicateSizeCount(dupes);
+      } else {
+        setOversizedCount(0);
+        setDuplicateSizeCount(0);
+      }
       const next = await getDetailedStorageReport({ entries, trips, docs, expenses });
       setReport(next);
     } finally {
@@ -135,6 +162,25 @@ export function StorageOptimizerModal({
                     </Text>
                   </View>
                 </View>
+
+                {/* Smart Cleanup Hints */}
+                {oversizedCount > 0 || duplicateSizeCount > 0 ? (
+                  <View style={[styles.summaryBox, { backgroundColor: palette.warmSoft }]}>
+                    <Text style={[styles.secLabel, { color: palette.warm }]}>
+                      SMART CLEANUP HINTS
+                    </Text>
+                    {oversizedCount > 0 ? (
+                      <Text style={[styles.legendItem, { color: palette.ink }]}>
+                        • {oversizedCount} oversized {oversizedCount === 1 ? 'photo' : 'photos'} (&gt; 3 MB)
+                      </Text>
+                    ) : null}
+                    {duplicateSizeCount > 0 ? (
+                      <Text style={[styles.legendItem, { color: palette.ink }]}>
+                        • {duplicateSizeCount} possible duplicate {duplicateSizeCount === 1 ? 'copy' : 'copies'} (matching file size)
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : null}
 
                 {/* Storage By Trip */}
                 <Text style={[styles.secLabel, { color: palette.muted }]}>STORAGE BY TRIP</Text>
