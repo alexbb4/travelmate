@@ -23,8 +23,8 @@ export function KeyboardAwareContainer({
   return (
     <KeyboardAvoidingView
       style={[styles.flex, style]}
-      behavior="padding"
-      keyboardVerticalOffset={Platform.OS === 'ios' ? offset : offset + 12}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? offset : 0}
     >
       {children}
     </KeyboardAvoidingView>

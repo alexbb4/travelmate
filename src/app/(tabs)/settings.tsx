@@ -966,6 +966,11 @@ export default function SettingsScreen() {
           style={[styles.modalBackdrop, { backgroundColor: modalBackdropBg }]}
           onPress={() => setPersonModalOpen(false)}
         >
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            bounces={false}
+            contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', width: '100%' }}
+          >
           <Pressable
             style={{ width: '100%', maxWidth: 520, alignSelf: 'center' }}
             onPress={(e) => e.stopPropagation()}
@@ -1040,6 +1045,7 @@ export default function SettingsScreen() {
               </View>
             </GlassSurface>
           </Pressable>
+          </ScrollView>
         </Pressable>
         </KeyboardAwareContainer>
       </Modal>

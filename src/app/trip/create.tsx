@@ -739,6 +739,11 @@ export default function CreateOrEditTripScreen() {
           ]}
           onPress={() => setAddPersonOpen(false)}
         >
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            bounces={false}
+            contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', width: '100%' }}
+          >
           <Pressable
             onPress={(e) => e.stopPropagation()}
             style={{ width: '100%', maxWidth: 460, alignSelf: 'center' }}
@@ -812,6 +817,7 @@ export default function CreateOrEditTripScreen() {
             </View>
             </GlassSurface>
           </Pressable>
+          </ScrollView>
         </Pressable>
         </KeyboardAwareContainer>
       </Modal>
@@ -942,7 +948,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: 18,
     gap: 10,
-    maxHeight: '75%',
   },
   modalTitle: { fontSize: 16, fontWeight: '800' },
   modalSub: { fontSize: 12, lineHeight: 17 },

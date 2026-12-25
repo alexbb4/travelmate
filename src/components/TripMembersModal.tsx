@@ -436,8 +436,10 @@ const styles = StyleSheet.create({
   },
   sheet: {
     width: '100%',
+    maxHeight: '88%',
     borderRadius: RADII.card + 4,
     padding: 16,
+    paddingBottom: 22,
     gap: 12,
   },
   handle: {
